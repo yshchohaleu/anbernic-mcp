@@ -4,11 +4,15 @@ using AnbernicMcp.Device;
 
 namespace AnbernicMcp.Removal;
 
-/// <summary>Plans taking files and folders off a card: what would go, shown before anything is removed.</summary>
+/// <summary>
+/// Takes files and folders off a card: shows what would go, and once that is approved, copies it to the PC
+/// unless told not to, then removes it.
+/// </summary>
 public sealed class RemovalPlanner(
     DashboardClient client, DeviceState state, BackupStore backups, PendingChanges changes)
 {
     private const int MaxListed = 500;
+    private const int MaxNamed = 20;
 
     /// <summary>A file, or a link to something else, that would be removed.</summary>
     private sealed record Item(DevicePath Path, bool IsLink, long Bytes, DateTimeOffset Modified);
@@ -59,8 +63,103 @@ public sealed class RemovalPlanner(
             summary,
             Details(selected, keepCopy),
             verify: Unchanged,
-            apply: (_, _) => throw new NotImplementedException());
+            apply: (context, token) => RemoveAsync(card, selected, keepCopy, Unchanged, context.Progress, token));
     }
+
+    private async Task<string> RemoveAsync(
+        string card, Selection selected, bool keepCopy, Func<CancellationToken, Task> unchanged,
+        IProgress<TransferProgress>? progress, CancellationToken ct)
+    {
+        string? copies = null;
+        if (keepCopy)
+        {
+            try
+            {
+                copies = backups.NewRemovedFolder();
+                await CopyAsync(selected.Files, copies, progress, ct);
+                // Copying can take minutes.
+                await unchanged(ct);
+            }
+            catch (Exception e) when (e is AnbernicException or IOException or UnauthorizedAccessException)
+            {
+                throw DeviceWriter.Untouched(e);
+            }
+        }
+
+        ct.ThrowIfCancellationRequested();
+
+        // Giving up from here on would leave a game with some of its files gone.
+        var files = selected.Files.OrderBy(file => Rank(file.Path)).Select(file => file.Path).ToList();
+        var deepest = selected.Folders.OrderByDescending(folder => folder.Relative.Count(c => c == '/')).ToList();
+        var pending = files.Concat(deepest).ToList();
+        var kept = new List<DevicePath>();
+        var done = 0;
+        try
+        {
+            foreach (var file in files)
+            {
+                await client.RemoveFileAsync(file, CancellationToken.None);
+                done++;
+            }
+
+            foreach (var folder in deepest)
+            {
+                if (!await client.RemoveEmptyFolderAsync(folder, CancellationToken.None)) kept.Add(folder);
+                done++;
+            }
+        }
+        catch (AnbernicException e)
+        {
+            throw new AnbernicException(e.Kind,
+                $"The removal stopped part way through. {e.Message} " +
+                $"Removed: {Names(pending.Take(done).Except(kept).ToList())}. " +
+                $"Not removed: {Names(pending.Skip(done).ToList())}. " +
+                (copies is null ? "" : $"Copies of all the files are in {copies}. ") +
+                "Plan it again to finish.", e);
+        }
+
+        var total = selected.Files.Where(file => !file.IsLink).Sum(file => file.Bytes);
+        return $"Removed {Count(files.Count, "file")} ({ByteSize.Format(total)}) from {card}." +
+               (copies is null ? " No copy was kept." : $" Copies are in {copies}.") +
+               (kept.Count == 0 ? "" : $" Left in place, because something new is in it: {Names(kept)}.");
+    }
+
+    private async Task CopyAsync(
+        IReadOnlyList<Item> files, string folder, IProgress<TransferProgress>? progress, CancellationToken ct)
+    {
+        var copied = files.Where(file => !file.IsLink).ToList();
+        var targets = BackupStore.PathsIn(folder, [.. copied.Select(file => file.Path)]);
+        var meter = new DeviceWriter.Meter(progress, copied.Sum(file => file.Bytes));
+        long before = 0;
+        for (var index = 0; index < copied.Count; index++)
+        {
+            var file = copied[index];
+            var message = $"Copying {file.Path.Name} to this PC ({index + 1} of {copied.Count})";
+            var offset = before;
+            await backups.KeepAsAsync(file.Path, targets[index], ct,
+                new DeviceWriter.Forward(received => meter.Report(offset + received, message)));
+
+            if (new FileInfo(targets[index]).Length != file.Bytes)
+                throw new AnbernicException(ErrorKind.Refused,
+                    $"{file.Path} arrived with the wrong size; it may have changed meanwhile.");
+
+            before += file.Bytes;
+            meter.Report(before, message);
+        }
+    }
+
+    /// <summary>Files that name others go first, so that a menu never shows a game that is not all there.</summary>
+    private static int Rank(DevicePath file) => System.IO.Path.GetExtension(file.Name).ToLowerInvariant() switch
+    {
+        ".m3u" or ".sh" => 0,
+        ".cue" or ".gdi" => 1,
+        _ => 2,
+    };
+
+    private static string Names(IReadOnlyList<DevicePath> paths) =>
+        paths.Count == 0 ? "nothing" :
+        string.Join(", ", paths.Take(MaxNamed)) +
+        (paths.Count > MaxNamed ? $" and {paths.Count - MaxNamed} more" : "");
 
     private List<string> Details(Selection selected, bool keepCopy)
     {

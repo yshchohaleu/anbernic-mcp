@@ -196,4 +196,238 @@ public class RemovalTests(DashboardFixture dashboard) : IAsyncLifetime
         Assert.Contains("Crash", error.Message);
         Assert.Equal("12345", await OnCard(Playlist));
     }
+
+    private sealed class Reports(List<TransferProgress> seen) : IProgress<TransferProgress>
+    {
+        public void Report(TransferProgress value) => seen.Add(value);
+    }
+
+    private static bool IsDownload(HttpRequestMessage request) =>
+        request.RequestUri!.AbsolutePath.Contains("/download/");
+
+    private static bool IsDelete(HttpRequestMessage request) => request.Method == HttpMethod.Delete;
+
+    /// <summary>A planner whose connection meets something on the way.</summary>
+    private sealed record Connected(DashboardClient Client, RemovalPlanner Planner, PendingChanges Changes) : IDisposable
+    {
+        public void Dispose() => Client.Dispose();
+
+        public Task<string> Apply(PlannedChange change, CancellationToken ct) =>
+            Changes.ApplyAsync(change.Id, change.Summary, null, ct);
+    }
+
+    private async Task<Connected> ConnectAsync(DelegatingHandler handler)
+    {
+        var client = new DashboardClient(dashboard.BaseUrl, handler);
+        await client.UnlockAsync(await dashboard.CurrentCodeAsync(), Ct);
+        var (planner, changes) = Build(client);
+        return new Connected(client, planner, changes);
+    }
+
+    /// <summary>Something that happens once, as the first matching request goes out.</summary>
+    private static InterferingHandler Meanwhile(Func<HttpRequestMessage, bool> when, Func<Task> happens)
+    {
+        var happened = false;
+        return new InterferingHandler(async request =>
+        {
+            if (happened || !when(request)) return;
+            happened = true;
+            await happens();
+        });
+    }
+
+    /// <summary>Applies a removal of the game over such a connection.</summary>
+    private async Task<string> RemoveGame(DelegatingHandler handler, CancellationToken? ct = null)
+    {
+        using var connected = await ConnectAsync(handler);
+        var change = await connected.Planner.PlanAsync("mmc", [Game], true, Ct);
+        return await connected.Apply(change, ct ?? Ct);
+    }
+
+    private async Task AssertAllThere()
+    {
+        Assert.Equal("12345", await OnCard(Playlist));
+        Assert.Equal("disc1", await OnCard(Disc1));
+        Assert.Equal("disc2", await OnCard(Disc2));
+    }
+
+    private Task<Listing?> Browse(string folder) => _client.BrowseAsync(DevicePath.Of("mmc", folder), Ct);
+
+    [Fact]
+    public async Task Copies_everything_then_removes_it()
+    {
+        var seen = new List<TransferProgress>();
+        var change = await Plan(Game);
+
+        var result = await _changes.ApplyAsync(change.Id, change.Summary, new Reports(seen), Ct);
+
+        Assert.Null(await Browse(Game));
+        Assert.NotNull(await Browse("ROMS/PS"));
+        var copies = Assert.Single(Directory.GetDirectories(Path.Combine(_pc, "removed")));
+        var disc = Path.Combine(copies, "mmc", "ROMS", "PS", "Game", ".hidden", "Disc 1.chd");
+        Assert.Equal("disc1", await File.ReadAllTextAsync(disc, Ct));
+        Assert.Equal($"Removed 3 files (15 B) from mmc. Copies are in {copies}.", result);
+        Assert.Equal((15L, 15L), (seen[^1].Done, seen[^1].Total));
+    }
+
+    [Fact]
+    public async Task Without_a_copy_nothing_is_written_to_the_PC()
+    {
+        var result = await Apply(await PlanWithoutCopy(Game));
+
+        Assert.Null(await Browse(Game));
+        Assert.False(Directory.Exists(Path.Combine(_pc, "removed")));
+        Assert.Equal("Removed 3 files (15 B) from mmc. No copy was kept.", result);
+    }
+
+    [Fact]
+    public async Task The_playlist_goes_first()
+    {
+        await Card(Game + "/a.chd", "a");
+        await Card(Game + "/z.cue", "z");
+        var deleted = new List<string>();
+
+        await RemoveGame(new InterferingHandler(request =>
+        {
+            if (IsDelete(request)) deleted.Add(request.RequestUri!.AbsolutePath);
+            return Task.CompletedTask;
+        }));
+
+        Assert.EndsWith("Game.m3u", deleted[0]);
+        Assert.EndsWith("z.cue", deleted[1]);
+    }
+
+    [Fact]
+    public async Task A_file_added_after_the_plan_stops_the_removal()
+    {
+        var change = await Plan(Game);
+        await Card(Game + "/new.sav", "new");
+
+        Assert.Equal(ErrorKind.Refused, await Failure(() => Apply(change)));
+        await AssertAllThere();
+    }
+
+    [Fact]
+    public async Task A_file_written_while_copying_stops_the_removal()
+    {
+        var handler = Meanwhile(IsDownload, () => Card(Game + "/new.sav", "new"));
+
+        var error = await Assert.ThrowsAsync<AnbernicException>(() => RemoveGame(handler));
+
+        Assert.Contains("Nothing on the handheld was changed", error.Message);
+        await AssertAllThere();
+    }
+
+    [Fact]
+    public async Task A_file_written_while_deleting_is_left()
+    {
+        var handler = Meanwhile(IsDelete, () => Card(Game + "/new.sav", "new"));
+
+        var result = await RemoveGame(handler);
+
+        Assert.Contains("Left in place, because something new is in it: mmc/ROMS/PS/Game.", result);
+        Assert.Equal("new", await OnCard(Game + "/new.sav"));
+        Assert.Null(await OnCard(Playlist));
+    }
+
+    [Fact]
+    public async Task A_game_started_while_copying_stops_the_removal()
+    {
+        var handler = Meanwhile(IsDownload, async () =>
+        {
+            await dashboard.SetRunningAsync("retroarch", "Crash");
+            await Task.Delay(TimeSpan.FromSeconds(2.5), Ct);
+        });
+
+        var error = await Assert.ThrowsAsync<AnbernicException>(() => RemoveGame(handler));
+
+        Assert.Contains("Crash", error.Message);
+        Assert.Contains("Nothing on the handheld was changed", error.Message);
+        await AssertAllThere();
+    }
+
+    [Fact]
+    public async Task A_copy_of_the_wrong_size_removes_nothing()
+    {
+        var handler = Meanwhile(IsDownload, () => Card(Disc1, "disc1 and more"));
+
+        var error = await Assert.ThrowsAsync<AnbernicException>(() => RemoveGame(handler));
+
+        Assert.Contains("wrong size", error.Message);
+        Assert.Contains("Nothing on the handheld was changed", error.Message);
+        Assert.Equal("disc1 and more", await OnCard(Disc1));
+        Assert.Equal("12345", await OnCard(Playlist));
+    }
+
+    [Fact]
+    public async Task A_dropped_connection_while_copying_removes_nothing()
+    {
+        var handler = new DroppingHandler(request =>
+            IsDownload(request) && request.RequestUri!.AbsolutePath.Contains("Disc%202"));
+
+        var error = await Assert.ThrowsAsync<AnbernicException>(() => RemoveGame(handler));
+
+        Assert.Equal(ErrorKind.Unreachable, error.Kind);
+        Assert.Contains("Nothing on the handheld was changed", error.Message);
+        await AssertAllThere();
+    }
+
+    [Fact]
+    public async Task A_dropped_connection_while_deleting_is_reported_and_a_new_plan_finishes()
+    {
+        var deletes = 0;
+        var handler = new DroppingHandler(request => IsDelete(request) && ++deletes == 2);
+
+        var error = await Assert.ThrowsAsync<AnbernicException>(() => RemoveGame(handler));
+
+        Assert.Contains("stopped part way through", error.Message);
+        Assert.Contains("Removed: mmc/ROMS/PS/Game/Game.m3u.", error.Message);
+        Assert.Contains("Not removed: mmc/ROMS/PS/Game/.hidden/Disc 1.chd", error.Message);
+        Assert.Contains("Copies of all the files are in", error.Message);
+        Assert.Null(await OnCard(Playlist));
+        Assert.Equal("disc1", await OnCard(Disc1));
+
+        await Apply(await Plan(Game));
+
+        Assert.Null(await Browse(Game));
+    }
+
+    [Fact]
+    public async Task Cancelling_while_copying_removes_nothing()
+    {
+        using var cancel = CancellationTokenSource.CreateLinkedTokenSource(Ct);
+        var handler = Meanwhile(IsDownload, cancel.CancelAsync);
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => RemoveGame(handler, cancel.Token));
+
+        await AssertAllThere();
+    }
+
+    [Fact]
+    public async Task A_backup_folder_that_cannot_be_written_removes_nothing()
+    {
+        await File.WriteAllTextAsync(Path.Combine(_pc, "removed"), "in the way", Ct);
+        var change = await Plan(Game);
+
+        var error = await Assert.ThrowsAsync<AnbernicException>(() => Apply(change));
+
+        Assert.Contains("Nothing on the handheld was changed", error.Message);
+        await AssertAllThere();
+    }
+
+    [Fact]
+    public async Task A_link_is_removed_without_what_it_points_to()
+    {
+        await Card("ROMS/Other/keep.bin", "keep");
+        await dashboard.ExecAsync($"ln -s /mnt/mmc/ROMS/Other/keep.bin /mnt/mmc/{Game}/link");
+
+        await Apply(await Plan(Game));
+
+        await dashboard.ExecAsync($"test ! -L /mnt/mmc/{Game}/link");
+        Assert.Null(await Browse(Game));
+        Assert.Equal("keep", await OnCard("ROMS/Other/keep.bin"));
+        Assert.DoesNotContain(
+            Directory.EnumerateFiles(Path.Combine(_pc, "removed"), "*", SearchOption.AllDirectories),
+            file => Path.GetFileName(file) is "link" or "keep.bin");
+    }
 }

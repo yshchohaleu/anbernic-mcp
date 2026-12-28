@@ -98,7 +98,7 @@ public sealed class DeviceWriter(DashboardClient client, BackupStore backups)
         return total;
     }
 
-    private static AnbernicException Untouched(Exception e) => new(
+    internal static AnbernicException Untouched(Exception e) => new(
         e is AnbernicException known ? known.Kind : ErrorKind.Unavailable,
         $"Nothing on the handheld was changed. {e.Message}" +
         (e.Message.Contains("Plan it again") ? "" : " Plan it again to retry."), e);
@@ -166,13 +166,13 @@ public sealed class DeviceWriter(DashboardClient client, BackupStore backups)
     }
 
     /// <summary>Passes each report on at once; System.Progress may deliver them later and out of order.</summary>
-    private sealed class Forward(Action<long> report) : IProgress<long>
+    internal sealed class Forward(Action<long> report) : IProgress<long>
     {
         public void Report(long value) => report(value);
     }
 
     /// <summary>Reports progress often enough to show a long copy is alive, without a message per block.</summary>
-    private sealed class Meter(IProgress<TransferProgress>? progress, long total)
+    internal sealed class Meter(IProgress<TransferProgress>? progress, long total)
     {
         private static readonly TimeSpan Every = TimeSpan.FromSeconds(1);
         private readonly Stopwatch _since = Stopwatch.StartNew();
