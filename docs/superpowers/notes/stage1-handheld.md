@@ -14,6 +14,7 @@ Started 2026-12-28. Anbernic RG40-H, muOS 2606.0 Andromeda (build db2a3bd0), Win
 | The permission prompt for `apply_change` shows the summary line | Pass | Yury, asked whether a prompt appeared before the dummy install showing its summary line, said yes. |
 | Wi-Fi drop during an install on a nearly full card | Pass | A 3.4 GB two-disc dummy install with 4.1 GB free; Wi-Fi disconnected on the handheld during disc 2. `apply_change` failed, saying nothing on the handheld was changed and to plan it again. The PS1 folder held none of the new files. Disc 1 (about 1 GB) and both `.cue` files stayed in the staging folder; the half-sent disc 2 did not. A retry plan was accepted with only 3.1 GB free, so the leftovers were counted. The retry was not applied. |
 | A file that differs only in letter case | Pass, see note | `plan_edit` on `in cold blood.m3u` found the existing `In Cold Blood.m3u`. `plan_install` with lower-case names refused without `overwrite`. With it, the card still had one file per name, under the old capitalised names, with the new contents. All five old files were copied to the PC; the four disc files match the originals. |
+| Removal with a PC copy | Pass | 2026-12-29: a 2 MB two-disc dummy was installed, then its five files were removed with `plan_remove`. Afterwards the PS1 folder held only the two real games, and all five copies under `removed\20261229-000808` matched the originals by hash. Not checked: whether the entry left the on-screen game list. |
 
 ## Letter-case note
 
@@ -27,4 +28,4 @@ The leftovers take card space until the next install removes them, and the error
 
 The game already on the card, `ROMS/Sony Playstation/In Cold Blood`, is a folder holding `In Cold Blood.m3u` and a `.hidden` folder with the discs. `plan_install` puts the discs next to the playlist in the system folder instead. muOS shows both layouts as a single game, so no change is needed.
 
-Test installs stay on the card until deleted by hand: the server removes nothing but its own staging folder.
+Test installs can be taken off the card with `plan_remove`.

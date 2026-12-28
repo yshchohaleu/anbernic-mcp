@@ -1,6 +1,6 @@
 # Removing files from the handheld: design
 
-Date: 2026-12-28. Status: approved 2026-12-28. Built; not yet tried on the handheld.
+Date: 2026-12-28. Status: approved 2026-12-28. Built; tried on the handheld 2026-12-29.
 
 Adds to [the main design](2026-12-28-anbernic-mcp-design.md) and replaces its "No deleting" rule.
 
@@ -77,7 +77,7 @@ Against the real dashboard in Docker: each refusal, in mixed letter case; a fold
 
 ## Before real use
 
-The handheld check "the permission prompt shows the summary line" passed on 2026-12-28 (see [the handheld notes](../notes/stage1-handheld.md)). That line is the main safeguard. Removal itself has not been tried there: try it first on the dummy two-disc install.
+The handheld check "the permission prompt shows the summary line" passed on 2026-12-28 (see [the handheld notes](../notes/stage1-handheld.md)). That line is the main safeguard. Removal was tried there on 2026-12-29 with a small two-disc dummy; the notes say what was and was not checked.
 
 ## Calls made for you, please check
 
