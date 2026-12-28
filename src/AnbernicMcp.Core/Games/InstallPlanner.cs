@@ -36,6 +36,8 @@ public sealed class InstallPlanner(
         public DateTimeOffset Modified { get; init; }
         public FileEntry? There { get; init; }
         public CopyAction Action { get; init; }
+        public bool Unchecked { get; init; }
+        public string? Warning { get; init; }
     }
 
     public async Task<PlannedChange> PlanAsync(InstallRequest request, CancellationToken ct)
@@ -57,7 +59,12 @@ public sealed class InstallPlanner(
         {
             var name = Path.GetFileName(source);
             CheckName(name, "file name");
-            var stage = Path.GetExtension(name).ToLowerInvariant() is ".cue" or ".gdi" ? CopyStage.Index : CopyStage.Data;
+            var stage = Path.GetExtension(name).ToLowerInvariant() switch
+            {
+                ".cue" or ".gdi" => CopyStage.Index,
+                ".m3u" => CopyStage.Playlist,
+                _ => CopyStage.Data,
+            };
             wanted.Add(new Wanted(folder.Combine(name), stage, source, null, Bios: false));
         }
 
@@ -70,12 +77,16 @@ public sealed class InstallPlanner(
 
         var listings = new Dictionary<string, Listing?>();
         for (var i = 0; i < wanted.Count; i++)
-            wanted[i] = await CompareAsync(wanted[i], listings, ct);
+            wanted[i] = await CompareAsync(wanted[i], request.Overwrite, listings, ct);
 
         var copied = wanted.Where(file => file.Action != CopyAction.Skip).ToList();
         if (copied.Count == 0)
             throw new AnbernicException(ErrorKind.Refused,
-                $"{request.Title} is already on the handheld in {folder}: there is nothing to copy.");
+                $"{request.Title} is already on the handheld in {folder}: there is nothing to copy." +
+                (wanted.Any(file => file.Unchecked)
+                    ? " Files of the same size were not compared; pass overwrite to compare their contents and " +
+                      "replace any that differ."
+                    : ""));
 
         var replaced = copied.Where(file => file.Action == CopyAction.Replace).ToList();
         if (replaced.Count > 0 && !request.Overwrite)
@@ -92,12 +103,17 @@ public sealed class InstallPlanner(
         return changes.Add(
             Summary(request.Title, folder, copied),
             await DetailsAsync(system, wanted, discs, ct),
-            verify: token => VerifyAsync(wanted, token),
+            verify: async token =>
+            {
+                CheckSources(wanted);
+                await CheckDestinationsAsync(wanted, token);
+            },
             apply: async (context, token) =>
             {
                 await writer.StagedAsync(context.ChangeId, [.. items.Where(item => item.Action != CopyAction.Skip)
                     .Select(item => new WriteItem(item.Destination, item.Bytes, item.Stage, () => Open(item)))],
-                    context.Progress, token);
+                    // A game may be playing: only what is about to be overwritten is looked at again.
+                    again => CheckDestinationsAsync(wanted, again), context.Progress, token);
                 return Report(request.Title, items);
             });
     }
@@ -135,8 +151,12 @@ public sealed class InstallPlanner(
             }
         }
 
-        // A track given next to its cue is part of that disc, not a disc of its own.
-        discs = [.. given.Where(file => !tracks.Contains(file)).Distinct(StringComparer.OrdinalIgnoreCase)];
+        // A track given next to its cue is part of that disc, not a disc of its own. A playlist given with
+        // the files is used as it is.
+        discs = given.Any(file => Path.GetExtension(file).Equals(".m3u", StringComparison.OrdinalIgnoreCase))
+            ? []
+            : [.. DiscSet.Discs([.. given.Where(file => !tracks.Contains(file))
+                .Distinct(StringComparer.OrdinalIgnoreCase)])];
         return [.. all.Distinct(StringComparer.OrdinalIgnoreCase)];
     }
 
@@ -200,13 +220,21 @@ public sealed class InstallPlanner(
                 throw new AnbernicException(ErrorKind.NotFound, $"There is no file {source} on this PC.");
 
             var hash = await HashAsync(source, ct);
-            var listed = system.Bios.FirstOrDefault(bios => hash.Equals(bios.Md5, StringComparison.OrdinalIgnoreCase))
+            var byContent = system.Bios.FirstOrDefault(
+                bios => hash.Equals(bios.Md5, StringComparison.OrdinalIgnoreCase));
+            var listed = byContent
                 ?? system.Bios.FirstOrDefault(bios => Path.GetFileName(bios.File)
                     .Equals(Path.GetFileName(source), StringComparison.OrdinalIgnoreCase))
                 ?? throw Invalid($"{source} is not a BIOS file the handheld lists for {system.Name}: " +
                                  "neither its contents nor its name match.");
 
-            wanted.Add(new Wanted(folder.Combine(listed.File), CopyStage.Data, source, null, Bios: true));
+            wanted.Add(new Wanted(folder.Combine(listed.File), CopyStage.Data, source, null, Bios: true)
+            {
+                Warning = byContent is null && !string.IsNullOrEmpty(listed.Md5)
+                    ? $"warning: {Path.GetFileName(source)} has the name of {listed.File} but not its contents; " +
+                      "the handheld may not accept it."
+                    : null,
+            });
         }
 
         return wanted;
@@ -228,7 +256,8 @@ public sealed class InstallPlanner(
     }
 
     /// <summary>Fills in the size of a wanted file and what has to be done about the one already there.</summary>
-    private async Task<Wanted> CompareAsync(Wanted file, Dictionary<string, Listing?> listings, CancellationToken ct)
+    private async Task<Wanted> CompareAsync(
+        Wanted file, bool overwrite, Dictionary<string, Listing?> listings, CancellationToken ct)
     {
         var info = file.Source is null ? null : new FileInfo(file.Source);
         var bytes = info?.Length ?? file.Content!.Length;
@@ -243,19 +272,13 @@ public sealed class InstallPlanner(
         if (there is { IsDirectory: true }) throw Invalid($"{destination} is a folder.");
 
         var action = there is null ? CopyAction.New : CopyAction.Replace;
+        var compared = false;
         if (there is not null && there.Bytes == bytes)
         {
-            // Discs are told apart by size. A playlist or a BIOS of the right size can still be the wrong one.
-            var same = file.Content is null && !file.Bios;
-            if (!same)
-            {
-                var current = new MemoryStream();
-                await client.DownloadAsync(destination, current, ct);
-                var expected = file.Content ?? await File.ReadAllBytesAsync(file.Source!, ct);
-                same = current.ToArray().AsSpan().SequenceEqual(expected);
-            }
-
-            if (same) action = CopyAction.Skip;
+            // Discs are told apart by size. A cue, a playlist or a BIOS of the right size can still be the wrong
+            // one, and so can anything the person has asked to overwrite.
+            compared = overwrite || file.Bios || file.Stage != CopyStage.Data;
+            if (!compared || await SameContentAsync(file, destination, ct)) action = CopyAction.Skip;
         }
 
         return file with
@@ -265,7 +288,22 @@ public sealed class InstallPlanner(
             Modified = info is null ? default : new DateTimeOffset(info.LastWriteTimeUtc, TimeSpan.Zero),
             There = there,
             Action = action,
+            Unchecked = action == CopyAction.Skip && !compared,
         };
+    }
+
+    private async Task<bool> SameContentAsync(Wanted file, DevicePath there, CancellationToken ct)
+    {
+        byte[] expected;
+        if (file.Content is not null) expected = SHA256.HashData(file.Content);
+        else
+        {
+            await using var source = File.OpenRead(file.Source!);
+            expected = await SHA256.HashDataAsync(source, ct);
+        }
+
+        var actual = await client.Sha256Async(there, ct);
+        return actual.AsSpan().SequenceEqual(expected);
     }
 
     private async Task CheckRoomAsync(IReadOnlyList<Wanted> copied, CancellationToken ct)
@@ -274,23 +312,28 @@ public sealed class InstallPlanner(
         {
             var needed = card.Sum(file => file.Bytes);
             var free = (await client.BrowseAsync(DevicePath.Of(card.Key), ct))?.FreeBytes ?? 0;
+            // A cut-off copy's leftovers are removed before this one writes, so their room counts.
+            if (needed > free) free += await writer.LeftoverBytesAsync(card.Key, ct);
             if (needed > free)
                 throw new AnbernicException(ErrorKind.NoSpace,
                     $"{card.Key} has {Size(free)} free and {Size(needed)} is needed.");
         }
     }
 
-    private async Task VerifyAsync(IReadOnlyList<Wanted> wanted, CancellationToken ct)
+    private static void CheckSources(IReadOnlyList<Wanted> wanted)
+    {
+        foreach (var file in wanted.Where(file => file.Source is not null))
+        {
+            var info = new FileInfo(file.Source!);
+            if (!info.Exists || info.Length != file.Bytes || info.LastWriteTimeUtc != file.Modified.UtcDateTime)
+                throw Changed(file.Source!);
+        }
+    }
+
+    private async Task CheckDestinationsAsync(IReadOnlyList<Wanted> wanted, CancellationToken ct)
     {
         foreach (var file in wanted)
         {
-            if (file.Source is not null)
-            {
-                var info = new FileInfo(file.Source);
-                if (!info.Exists || info.Length != file.Bytes || info.LastWriteTimeUtc != file.Modified.UtcDateTime)
-                    throw Changed(file.Source);
-            }
-
             var now = await client.FindAsync(file.Destination, ct);
             if (now?.Bytes != file.There?.Bytes || now?.Modified != file.There?.Modified)
                 throw Changed(file.Destination.ToString());
@@ -302,11 +345,14 @@ public sealed class InstallPlanner(
     {
         var lines = wanted.Select(file => file.Action switch
         {
+            CopyAction.Skip when file.Unchecked =>
+                $"skip {file.Destination} (already there: same size, contents not compared)",
             CopyAction.Skip => $"skip {file.Destination} (already there)",
             CopyAction.Replace => $"replace {file.Destination} ({Size(file.There!.Bytes)} with {Size(file.Bytes)})",
             _ => $"copy {file.Destination} ({Size(file.Bytes)})",
         }).ToList();
 
+        lines.AddRange(wanted.Select(file => file.Warning).OfType<string>());
         if (discs.Count > 1)
             lines.Add("playlist: " + string.Join(", ", discs.Select(Path.GetFileName)));
 

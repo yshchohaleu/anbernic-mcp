@@ -75,4 +75,16 @@ public sealed class DiscSetTests : IDisposable
     [Fact]
     public void Two_discs_list_in_given_order() =>
         Assert.Equal("b.chd\na.chd\n", DiscSet.Playlist(["b.chd", "a.chd"]));
+
+    [Theory]
+    [InlineData("game.cue|game.sbi", "game.cue")]
+    [InlineData("g.ccd|g.img|g.sub", "g.ccd")]
+    [InlineData("rom.sfc|fix.ips", "")]
+    [InlineData("Crash.m3u|a.chd|b.chd", "a.chd|b.chd")]
+    [InlineData("d2.chd|d1.CHD", "d2.chd|d1.CHD")]
+    [InlineData("disc1.cue|disc2.chd", "disc1.cue|disc2.chd")]
+    [InlineData("disk1.adf|disk2.adf", "disk1.adf|disk2.adf")]
+    [InlineData("disc1.bin|disc2.bin", "disc1.bin|disc2.bin")]
+    public void Only_disc_images_are_discs(string given, string discs) =>
+        Assert.Equal(discs, string.Join('|', DiscSet.Discs(given.Split('|'))));
 }

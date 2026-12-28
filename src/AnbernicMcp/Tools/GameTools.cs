@@ -26,7 +26,9 @@ internal sealed class GameTools(GameCheck check, InstallPlanner installer)
         [Description("Full paths of the game files on this PC, in disc order.")] string[] files,
         [Description("mmc (SD1) or sdcard (SD2), only to override the choice.")] string? card = null,
         [Description("ROMS folder name, only when the plan asks for one.")] string? folder = null,
-        [Description("Replace files that are already there and different.")] bool overwrite = false,
+        [Description("Replace files that are already there and different. Without it, a game file of the same " +
+                     "size is taken to be installed; with it, contents are compared, which downloads them.")]
+        bool overwrite = false,
         [Description("Full paths of BIOS files on this PC to add.")] string[]? bios_files = null,
         CancellationToken cancellationToken = default) => ToolRunner.RunAsync(async () =>
             ToolRunner.Planned(await installer.PlanAsync(

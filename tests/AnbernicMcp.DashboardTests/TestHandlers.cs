@@ -20,3 +20,14 @@ internal sealed class DroppingHandler(Func<HttpRequestMessage, bool> drop) : Del
             ? throw new HttpRequestException("The connection was lost.")
             : base.SendAsync(request, cancellationToken);
 }
+
+/// <summary>Lets something happen on the handheld, or the caller give up, while a request is on its way.</summary>
+internal sealed class InterferingHandler(Func<HttpRequestMessage, Task> before) : DelegatingHandler(new SocketsHttpHandler())
+{
+    protected override async Task<HttpResponseMessage> SendAsync(
+        HttpRequestMessage request, CancellationToken cancellationToken)
+    {
+        await before(request);
+        return await base.SendAsync(request, cancellationToken);
+    }
+}

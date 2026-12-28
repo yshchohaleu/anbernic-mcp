@@ -13,14 +13,22 @@ public sealed class DeviceWriter(DashboardClient client, BackupStore backups)
 {
     private const string Staging = "MUOS/anbernic-staging";
     private const int MaxStagedName = 100;
+    private static readonly TimeSpan CleanUpTime = TimeSpan.FromSeconds(10);
 
     public async Task ReplaceAsync(DevicePath file, byte[] content, CancellationToken ct)
     {
-        if (await client.FindAsync(file, ct) is { } existing)
+        try
         {
-            // Under the name it has on the card, which may differ in letter case.
-            file = file.Parent!.Combine(existing.Name);
-            await backups.KeepAsync(file, backups.NewReplacedFolder(), ct);
+            if (await client.FindAsync(file, ct) is { } existing)
+            {
+                // Under the name it has on the card, which may differ in letter case.
+                file = file.Parent!.Combine(existing.Name);
+                await backups.KeepAsync(file, backups.NewReplacedFolder(), ct);
+            }
+        }
+        catch (Exception e) when (e is AnbernicException or IOException or UnauthorizedAccessException)
+        {
+            throw Untouched(e);
         }
 
         await client.UploadAsync(file, new MemoryStream(content), content.Length, null, ct);
@@ -30,8 +38,13 @@ public sealed class DeviceWriter(DashboardClient client, BackupStore backups)
     /// Copies every file into a staging folder first and moves them into place only when all have arrived, so
     /// that a dropped connection leaves the game list and saves as they were.
     /// </summary>
+    /// <param name="beforeMoving">
+    /// Checked once everything has arrived, which can be minutes after the change was verified. Throwing stops
+    /// the copy with nothing changed.
+    /// </param>
     public async Task StagedAsync(
-        string changeId, IReadOnlyList<WriteItem> items, IProgress<TransferProgress>? progress, CancellationToken ct)
+        string changeId, IReadOnlyList<WriteItem> items, Func<CancellationToken, Task> beforeMoving,
+        IProgress<TransferProgress>? progress, CancellationToken ct)
     {
         var cards = items.Select(item => item.Destination.Root).Distinct().ToList();
         var staged = items.Select((item, index) => DevicePath.Of(item.Destination.Root,
@@ -49,22 +62,57 @@ public sealed class DeviceWriter(DashboardClient client, BackupStore backups)
             foreach (var item in items)
                 if (await client.FindAsync(item.Destination, ct) is not null)
                     await backups.KeepAsync(item.Destination, folder ??= backups.NewReplacedFolder(), ct);
+
+            await beforeMoving(ct);
+            ct.ThrowIfCancellationRequested();
         }
         catch (Exception e) when (e is AnbernicException or IOException or UnauthorizedAccessException)
         {
-            throw new AnbernicException(e is AnbernicException known ? known.Kind : ErrorKind.Unavailable,
-                $"Nothing on the handheld was changed. {e.Message} Plan it again to retry.", e);
+            await TryRemoveStagingAsync(cards);
+            throw Untouched(e);
+        }
+        catch (OperationCanceledException)
+        {
+            await TryRemoveStagingAsync(cards);
+            throw;
         }
 
-        await MoveAsync(items, staged, ct);
+        // Giving up now would leave old and new files mixed. A move is a rename with its own time limit.
+        await MoveAsync(items, staged, CancellationToken.None);
 
+        // Everything is in place. Folders that cannot be removed now are removed by the next copy.
+        await TryRemoveStagingAsync(cards);
+    }
+
+    /// <summary>The size of what a cut-off copy left on a card. The next copy removes it before it writes.</summary>
+    public Task<long> LeftoverBytesAsync(string card, CancellationToken ct) =>
+        SizeAsync(DevicePath.Of(card, Staging), ct);
+
+    private async Task<long> SizeAsync(DevicePath folder, CancellationToken ct)
+    {
+        if (await client.BrowseAsync(folder, ct) is not { } listing) return 0;
+
+        long total = 0;
+        foreach (var item in listing.Items.Where(item => !item.IsLink))
+            total += item.IsDirectory ? await SizeAsync(folder.Combine(item.Name), ct) : item.Bytes;
+        return total;
+    }
+
+    private static AnbernicException Untouched(Exception e) => new(
+        e is AnbernicException known ? known.Kind : ErrorKind.Unavailable,
+        $"Nothing on the handheld was changed. {e.Message}" +
+        (e.Message.Contains("Plan it again") ? "" : " Plan it again to retry."), e);
+
+    private async Task TryRemoveStagingAsync(IEnumerable<string> cards)
+    {
+        using var limit = new CancellationTokenSource(CleanUpTime);
         try
         {
-            await RemoveStagingAsync(cards, ct);
+            await RemoveStagingAsync(cards, limit.Token);
         }
-        catch (AnbernicException)
+        catch (Exception e) when (e is AnbernicException or OperationCanceledException)
         {
-            // Everything is in place. The empty folders are removed by the next copy.
+            // Out of reach, most likely: the next copy removes them.
         }
     }
 

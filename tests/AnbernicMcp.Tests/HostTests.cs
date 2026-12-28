@@ -78,4 +78,33 @@ public class HostTests : IAsyncLifetime
              "plan_edit", "plan_install", "plan_restore", "read_file", "see_screen", "unlock"],
             names.Order(StringComparer.Ordinal));
     }
+
+    [Fact]
+    public async Task A_file_problem_on_the_PC_is_a_readable_error()
+    {
+        var backups = Directory.CreateTempSubdirectory("anbernic-host").FullName;
+        try
+        {
+            var manifest = Path.Combine(backups, "saves", "2026-01-01_000000", "manifest.json");
+            Directory.CreateDirectory(Path.GetDirectoryName(manifest)!);
+            // Held open by another program.
+            using var held = new FileStream(manifest, FileMode.Create, FileAccess.ReadWrite, FileShare.None);
+            await using var client = await McpClient.CreateAsync(
+                new StdioClientTransport(new StdioClientTransportOptions
+                {
+                    Command = "dotnet",
+                    Arguments = [Path.Combine(AppContext.BaseDirectory, "AnbernicMcp.dll")],
+                    EnvironmentVariables = new Dictionary<string, string?> { ["ANBERNIC_BACKUP_DIR"] = backups },
+                }), cancellationToken: Ct);
+
+            var result = await client.CallToolAsync("list_backups", cancellationToken: Ct);
+
+            Assert.True(result.IsError);
+            Assert.Contains("on this PC", ((TextContentBlock)result.Content[0]).Text);
+        }
+        finally
+        {
+            Directory.Delete(backups, recursive: true);
+        }
+    }
 }

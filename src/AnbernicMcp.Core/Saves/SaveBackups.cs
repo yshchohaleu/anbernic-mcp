@@ -144,28 +144,31 @@ public sealed class SaveBackups(
                             $"the handheld now keeps it on {file.Destination.Root}"));
         details.AddRange(skipped);
 
+        // Run before anything is copied, and again once it has all arrived: a game may have been started meanwhile.
+        async Task Unchanged(CancellationToken token)
+        {
+            foreach (var file in differing)
+            {
+                var now = await client.FindAsync(file.Destination, token);
+                if (now?.Bytes != file.There?.Bytes || now?.Modified != file.There?.Modified)
+                    throw new AnbernicException(ErrorKind.Refused,
+                        $"{file.Destination} has changed since the restore was planned. Plan it again.");
+                await CheckCopyAsync(file.Saved, file.Copy, token);
+            }
+
+            await state.EnsureInMenusAsync(token);
+        }
+
         return changes.Add(
             summary,
             details,
-            verify: async token =>
-            {
-                foreach (var file in differing)
-                {
-                    var now = await client.FindAsync(file.Destination, token);
-                    if (now?.Bytes != file.There?.Bytes || now?.Modified != file.There?.Modified)
-                        throw new AnbernicException(ErrorKind.Refused,
-                            $"{file.Destination} has changed since the restore was planned. Plan it again.");
-                    await CheckCopyAsync(file.Saved, file.Copy, token);
-                }
-
-                await state.EnsureInMenusAsync(token);
-            },
+            verify: Unchanged,
             apply: async (context, token) =>
             {
                 await writer.StagedAsync(context.ChangeId,
                     [.. differing.Select(file => new WriteItem(
                         file.Destination, file.Saved.Bytes, CopyStage.Data, () => File.OpenRead(file.Copy)))],
-                    context.Progress, token);
+                    Unchanged, context.Progress, token);
                 return "Restored: " + string.Join(", ", differing.Select(file => file.Destination.ToString())) + ".";
             });
     }
@@ -201,13 +204,8 @@ public sealed class SaveBackups(
             $"The backup copy of {file.Path} is missing or damaged, so nothing will be restored from it.");
     }
 
-    private async Task<bool> SameAsync(DevicePath file, string sha256, CancellationToken ct)
-    {
-        var content = new MemoryStream();
-        await client.DownloadAsync(file, content, ct);
-        return Convert.ToHexStringLower(SHA256.HashData(content.ToArray()))
-            .Equals(sha256, StringComparison.OrdinalIgnoreCase);
-    }
+    private async Task<bool> SameAsync(DevicePath file, string sha256, CancellationToken ct) =>
+        Convert.ToHexStringLower(await client.Sha256Async(file, ct)).Equals(sha256, StringComparison.OrdinalIgnoreCase);
 
     private string Local(DateTimeOffset moment) =>
         TimeZoneInfo.ConvertTime(moment, time.LocalTimeZone).ToString("yyyy-MM-dd HH:mm");

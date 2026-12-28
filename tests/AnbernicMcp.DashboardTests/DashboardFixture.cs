@@ -30,7 +30,8 @@ public sealed class DashboardFixture : IAsyncLifetime
         _container = new ContainerBuilder(image)
             .WithPortBinding(80, true)
             // The dashboard lists a removable card only when it is a mount point.
-            .WithTmpfsMount("/mnt/sdcard")
+            .WithCreateParameterModifier(parameters => parameters.HostConfig!.Tmpfs =
+                new Dictionary<string, string> { ["/mnt/sdcard"] = "size=64m" })
             .WithWaitStrategy(Wait.ForUnixContainer()
                 .UntilHttpRequestIsSucceeded(request => request.ForPort(80).ForPath("/api/auth")))
             .Build();

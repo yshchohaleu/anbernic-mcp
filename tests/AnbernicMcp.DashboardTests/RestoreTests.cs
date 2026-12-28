@@ -217,4 +217,30 @@ public class RestoreTests(DashboardFixture dashboard) : IAsyncLifetime
 
         Assert.Equal("Restore saves from 2026-12-20 14:30: replaces 3 files, adds 1", change.Summary);
     }
+
+    [Fact]
+    public async Task A_game_started_during_the_upload_stops_the_restore()
+    {
+        await Card(A, "changed a");
+        using var client = new DashboardClient(dashboard.BaseUrl, new InterferingHandler(async request =>
+        {
+            if (request.Method != HttpMethod.Put) return;
+            await dashboard.SetRunningAsync("retroarch", "Crash");
+            await Task.Delay(TimeSpan.FromSeconds(2.5), Ct);
+        }));
+        await client.UnlockAsync(await dashboard.CurrentCodeAsync(), Ct);
+        var store = new BackupStore(_pc, client, new December20th());
+        var changes = new PendingChanges(TimeProvider.System, client.EnsureUnlockedAsync);
+        var saves = new SaveBackups(client, new CardLayout(client), new DeviceState(client, TimeProvider.System),
+            store, new DeviceWriter(client, store), changes, new December20th());
+        var change = await saves.PlanRestoreAsync(_backup, null, Ct);
+
+        var error = await Assert.ThrowsAsync<AnbernicException>(
+            () => changes.ApplyAsync(change.Id, change.Summary, null, Ct));
+
+        Assert.Equal(ErrorKind.Refused, error.Kind);
+        Assert.Contains("Crash", error.Message);
+        Assert.Contains("Nothing on the handheld was changed", error.Message);
+        Assert.Equal("changed a", await OnCard(A));
+    }
 }

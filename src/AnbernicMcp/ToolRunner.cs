@@ -27,6 +27,12 @@ internal static class ToolRunner
         {
             throw new McpException(e.Message);
         }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            throw new McpException(
+                $"A file on this PC could not be used: {e.Message} Close anything that has it open, check that " +
+                "the folder exists and can be written, then try again.");
+        }
     }
 
     public static string ToJson(object value) => JsonSerializer.Serialize(value, Json);

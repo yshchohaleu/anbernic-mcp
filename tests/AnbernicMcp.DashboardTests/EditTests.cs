@@ -187,4 +187,66 @@ public class EditTests(DashboardFixture dashboard) : IAsyncLifetime
 
         Assert.Equal(ErrorKind.Refused, error.Kind);
     }
+
+    [Fact]
+    public async Task Guessing_in_two_steps_tells_nothing_either()
+    {
+        await Write(RetroArch, "cheevos_password = \"hunter2\"\nvideo_scale = \"2\"\n");
+
+        // Put the guess into the file with one replacement, then look for it with another.
+        async Task<string> Outcome(string guess)
+        {
+            try
+            {
+                await _planner.PlanAsync(RetroArchPath,
+                    [new("video_scale = \"2\"", $"video_scale = \"2\"\n# {guess}"), new(guess, "zz")], Ct);
+                return "planned";
+            }
+            catch (AnbernicException e)
+            {
+                return e.Kind.ToString();
+            }
+        }
+
+        Assert.Equal(await Outcome("zzzzzz"), await Outcome("hunter"));
+    }
+
+    [Fact]
+    public async Task A_value_beside_a_secret_can_be_edited_in_one_line_json()
+    {
+        await Write(Settings, "{\"password\":\"b\",\"n\":1}");
+
+        var change = await Plan(SettingsPath, "\"n\":1", "\"n\":2");
+        await Apply(change);
+
+        Assert.Equal("{\"password\":\"b\",\"n\":2}", await Read(Settings));
+    }
+
+    [Fact]
+    public async Task A_backup_that_cannot_be_written_stops_the_edit_and_says_so()
+    {
+        await Write(Settings, "a = 1\n");
+        var notAFolder = Path.Combine(_backups, "file");
+        await File.WriteAllTextAsync(notAFolder, "", Ct);
+        var client = await dashboard.UnlockedClientAsync();
+        var planner = new EditPlanner(client, new DeviceState(client, TimeProvider.System),
+            new DeviceWriter(client, new BackupStore(notAFolder, client, TimeProvider.System)), _changes);
+        var change = await planner.PlanAsync(SettingsPath, [new("a = 1", "a = 2")], Ct);
+
+        var error = await Assert.ThrowsAsync<AnbernicException>(() => Apply(change));
+
+        Assert.Contains("Nothing on the handheld was changed", error.Message);
+        Assert.Equal("a = 1\n", await Read(Settings));
+    }
+
+    [Fact]
+    public async Task A_find_is_counted_only_in_what_is_shown()
+    {
+        await Write(Settings, "password = \"abc\"\nmode = 0\n");
+
+        var change = await Plan(SettingsPath, "0", "1");
+        await Apply(change);
+
+        Assert.Equal("password = \"abc\"\nmode = 1\n", await Read(Settings));
+    }
 }

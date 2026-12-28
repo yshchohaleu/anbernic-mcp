@@ -1,4 +1,5 @@
 using System.Net.Http.Headers;
+using System.Security.Cryptography;
 using AnbernicMcp.Device;
 
 namespace AnbernicMcp.Dashboard;
@@ -52,6 +53,15 @@ public sealed partial class DashboardClient
 
     public Task DownloadAsync(DevicePath file, Stream destination, CancellationToken ct) =>
         ReceiveAsync(file, range: null, destination, ct);
+
+    /// <summary>The SHA-256 of a file on the handheld, read without holding the file in memory.</summary>
+    public async Task<byte[]> Sha256Async(DevicePath file, CancellationToken ct)
+    {
+        using var hash = SHA256.Create();
+        await using (var sink = new CryptoStream(Stream.Null, hash, CryptoStreamMode.Write, leaveOpen: true))
+            await DownloadAsync(file, sink, ct);
+        return hash.Hash!;
+    }
 
     public Task<byte[]> ReadStartAsync(DevicePath file, int maxBytes, CancellationToken ct) =>
         ReadRangeAsync(file, new RangeHeaderValue(0, maxBytes - 1), ct);
@@ -171,8 +181,20 @@ public sealed partial class DashboardClient
             var buffer = new byte[81920];
             long total = 0;
             int read;
-            while ((read = await source.ReadAsync(buffer, stall.Token)) > 0)
+            while (true)
             {
+                // A reset connection shows as a plain IOException, which from a write would be a problem on the PC.
+                try
+                {
+                    read = await source.ReadAsync(buffer, stall.Token);
+                }
+                catch (IOException e) when (!ct.IsCancellationRequested)
+                {
+                    throw Unreachable(e);
+                }
+
+                if (read == 0) break;
+
                 await destination.WriteAsync(buffer.AsMemory(0, read), ct);
                 total += read;
                 stall.Reset();

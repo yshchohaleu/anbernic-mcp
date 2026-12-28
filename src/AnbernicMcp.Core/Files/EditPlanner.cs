@@ -51,11 +51,16 @@ public sealed class EditPlanner(DashboardClient client, DeviceState state, Devic
         var secrets = SecretMask.Secrets(before);
         if (replacements.Any(r => r.Find?.Contains(SecretMask.Placeholder) == true))
             throw TouchesSecret();
+        if (replacements.Any(r => r.Find?.Contains('\0') == true || r.Replace?.Contains('\0') == true))
+            throw new AnbernicException(ErrorKind.Invalid, "Text cannot contain the character U+0000.");
 
-        // First against what Claude is shown, so that a failure says nothing about what is hidden.
+        // The replacements work on the text with its secrets taken out, so that whether they succeed says
+        // nothing about what is hidden.
+        var shown = SecretMask.Hide(before, out var hidden);
+        string edited;
         try
         {
-            TextEdit.Apply(SecretMask.Mask(before), replacements);
+            edited = TextEdit.Apply(shown, replacements);
         }
         catch (AnbernicException) when (replacements.Any(r =>
                    secrets.Any(secret => r.Find?.Contains(secret.Key, StringComparison.OrdinalIgnoreCase) == true)))
@@ -63,16 +68,7 @@ public sealed class EditPlanner(DashboardClient client, DeviceState state, Devic
             throw TouchesSecret();
         }
 
-        string after;
-        try
-        {
-            after = TextEdit.Apply(before, replacements);
-        }
-        catch (AnbernicException)
-        {
-            throw TouchesSecret();
-        }
-
+        var after = SecretMask.Restore(edited, hidden) ?? throw TouchesSecret();
         if (!secrets.SequenceEqual(SecretMask.Secrets(after))) throw TouchesSecret();
         return after;
     }

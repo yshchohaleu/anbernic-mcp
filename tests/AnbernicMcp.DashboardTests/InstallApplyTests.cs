@@ -128,6 +128,7 @@ public class InstallApplyTests(DashboardFixture dashboard) : IAsyncLifetime
         Assert.Null(await OnCard("d1.chd"));
         Assert.Null(await OnCard("d2.chd"));
         Assert.Null(await OnCard("Crash.m3u"));
+        Assert.Null(await Staging());
 
         var server = ServerFor(_client);
         await Apply(server, await PlanTwoDiscs(server));
@@ -180,5 +181,75 @@ public class InstallApplyTests(DashboardFixture dashboard) : IAsyncLifetime
         Assert.All(progress.Reports, report => Assert.Equal(total, report.Total));
         Assert.Equal(total, progress.Reports[^1].Done);
         Assert.Equal(progress.Reports.Select(report => report.Done).Distinct().Order(), progress.Reports.Select(report => report.Done));
+    }
+
+    [Fact]
+    public async Task Leftovers_of_a_cut_off_copy_do_not_block_the_next_one()
+    {
+        await dashboard.ExecAsync(
+            "mkdir -p /mnt/sdcard/ROMS/PS /mnt/sdcard/MUOS/anbernic-staging/old && " +
+            "dd if=/dev/zero of=/mnt/sdcard/MUOS/anbernic-staging/old/0-disc bs=1M count=40");
+        var server = ServerFor(_client);
+        var game = Path.Combine(_pc, "game.chd");
+        await using (var content = File.Create(game))
+            content.SetLength(30 * 1024 * 1024); // more than is free until the leftovers are gone
+
+        var change = await server.Planner.PlanAsync(
+            new InstallRequest("PS1", "Game", [game], "sdcard", null, false, []), Ct);
+        await Apply(server, change);
+
+        Assert.Equal("31457280", (await dashboard.ExecAsync("stat -c %s /mnt/sdcard/ROMS/PS/game.chd")).Trim());
+        Assert.Null(await _client.BrowseAsync(DevicePath.Of("sdcard", "MUOS/anbernic-staging"), Ct));
+    }
+
+    [Fact]
+    public async Task Cancelling_once_files_are_moving_does_not_stop_half_way()
+    {
+        using var cancel = CancellationTokenSource.CreateLinkedTokenSource(Ct);
+        using var client = new DashboardClient(dashboard.BaseUrl, new InterferingHandler(async request =>
+        {
+            if (request.RequestUri!.AbsolutePath.Contains("/move/")) await cancel.CancelAsync();
+        }));
+        await client.UnlockAsync(await dashboard.CurrentCodeAsync(), Ct);
+        var server = ServerFor(client);
+        var change = await PlanTwoDiscs(server);
+
+        await server.Changes.ApplyAsync(change.Id, change.Summary, null, cancel.Token);
+
+        Assert.Equal("first disc", await OnCard("d1.chd"));
+        Assert.Equal("second disc", await OnCard("d2.chd"));
+        Assert.Equal("d1.chd\nd2.chd\n", await OnCard("Crash.m3u"));
+        Assert.Null(await Staging());
+    }
+
+    [Fact]
+    public async Task A_file_that_appears_during_the_upload_is_not_overwritten()
+    {
+        using var client = new DashboardClient(dashboard.BaseUrl, new InterferingHandler(async request =>
+        {
+            if (request.Method == HttpMethod.Put) await Card("/mnt/mmc/ROMS/PS/d1.chd", "someone else's");
+        }));
+        await client.UnlockAsync(await dashboard.CurrentCodeAsync(), Ct);
+        var server = ServerFor(client);
+        var change = await PlanTwoDiscs(server);
+
+        var error = await Assert.ThrowsAsync<AnbernicException>(() => Apply(server, change));
+
+        Assert.Equal(ErrorKind.Refused, error.Kind);
+        Assert.Contains("Nothing on the handheld was changed", error.Message);
+        Assert.Equal("someone else's", await OnCard("d1.chd"));
+        Assert.Null(await OnCard("d2.chd"));
+    }
+
+    [Fact]
+    public async Task An_install_goes_ahead_while_a_game_runs()
+    {
+        var server = ServerFor(_client);
+        var change = await PlanTwoDiscs(server);
+        await dashboard.SetRunningAsync("retroarch", "Crash");
+
+        await Apply(server, change);
+
+        Assert.Equal("first disc", await OnCard("d1.chd"));
     }
 }

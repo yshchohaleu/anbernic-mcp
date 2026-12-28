@@ -68,7 +68,10 @@ Nothing there is pruned. Ports that keep saves inside their own folder are not c
 ## Limits
 
 - `boot` is never written; `system` only under `share/info/config/`.
-- Edits, restores and replacements wait until the handheld is in its menus.
+- Edits and restores are refused unless the handheld is in its menus. Installing is allowed while you play, also
+  with `overwrite`; do not overwrite the game that is running.
+- A file already on the handheld with the same size is taken to be installed. Ask for `overwrite` to have the
+  contents compared, for example after patching a ROM.
 - `check_game` uses PortMaster's list on the card. Without one it fetches the current list from GitHub, which is
   the only request that leaves your network.
 

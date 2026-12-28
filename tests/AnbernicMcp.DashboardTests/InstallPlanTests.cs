@@ -120,7 +120,7 @@ public class InstallPlanTests(DashboardFixture dashboard) : IAsyncLifetime
     {
         await Card("/mnt/mmc/ROMS/PS/disc.bin", "data");
         await Card("/mnt/mmc/ROMS/PS/disc.cue", "old");
-        Pc("disc.bin", "DATA");
+        Pc("disc.bin", "data");
         var cue = Pc("disc.cue", "FILE \"disc.bin\" BINARY\n");
 
         var refused = await Fails(Plan([cue]));
@@ -154,6 +154,7 @@ public class InstallPlanTests(DashboardFixture dashboard) : IAsyncLifetime
 
         Assert.Equal(ErrorKind.Refused, error.Kind);
         Assert.Contains("already", error.Message);
+        Assert.Contains("overwrite", error.Message);
     }
 
     [Fact]
@@ -255,6 +256,8 @@ public class InstallPlanTests(DashboardFixture dashboard) : IAsyncLifetime
         Assert.Contains(change.Details, line => line.StartsWith("copy mmc/MUOS/bios/scph101.bin"));
         Assert.Contains(change.Details, line => line.StartsWith("copy mmc/MUOS/bios/scph7001.bin"));
         Assert.Contains("BIOS scph101.bin: missing", change.Details);
+        var warning = Assert.Single(change.Details, line => line.StartsWith("warning:"));
+        Assert.Contains("SCPH7001.BIN", warning);
         Assert.Contains("adds 2 BIOS files", change.Summary);
         Assert.Equal(ErrorKind.Invalid, unknown.Kind);
     }
@@ -297,5 +300,54 @@ public class InstallPlanTests(DashboardFixture dashboard) : IAsyncLifetime
         var error = await Fails(Plan([Big("huge.chd", free + 1)], card: "sdcard"));
 
         Assert.Equal(ErrorKind.NoSpace, error.Kind);
+    }
+
+    [Fact]
+    public async Task Overwrite_replaces_a_same_size_file_that_differs()
+    {
+        await Card("/mnt/mmc/ROMS/PS/game.chd", "data");
+        await Card("/mnt/mmc/ROMS/PS/same.chd", "data");
+
+        var change = await Plan([Pc("game.chd", "DATA"), Pc("same.chd", "data")], overwrite: true);
+
+        Assert.Contains(change.Details, line => line.StartsWith("replace mmc/ROMS/PS/game.chd"));
+        Assert.Contains(change.Details, line => line.StartsWith("skip mmc/ROMS/PS/same.chd"));
+    }
+
+    [Fact]
+    public async Task A_cue_of_the_same_size_is_compared_by_content()
+    {
+        await Card("/mnt/mmc/ROMS/PS/disc.bin", "data");
+        await Card("/mnt/mmc/ROMS/PS/disc.cue", "FILE \"DISC.bin\" BINARY\n");
+        Pc("disc.bin", "data");
+
+        var error = await Fails(Plan([Pc("disc.cue", "FILE \"disc.bin\" BINARY\n")]));
+
+        Assert.Equal(ErrorKind.Refused, error.Kind);
+        Assert.Contains("disc.cue", error.Message);
+    }
+
+    [Fact]
+    public async Task A_companion_file_is_not_a_disc()
+    {
+        await Card("/mnt/mmc/ROMS/PS/x.chd");
+        Pc("disc.bin");
+
+        var change = await Plan([Pc("disc.cue", "FILE \"disc.bin\" BINARY\n"), Pc("disc.sbi")]);
+
+        Assert.DoesNotContain(change.Details, line => line.Contains(".m3u"));
+        Assert.Contains(change.Details, line => line.StartsWith("copy mmc/ROMS/PS/disc.sbi"));
+    }
+
+    [Fact]
+    public async Task Their_own_playlist_is_used_instead_of_a_new_one()
+    {
+        await Card("/mnt/mmc/ROMS/PS/x.chd");
+
+        var change = await Plan([Pc("a.chd"), Pc("b.chd"), Pc("Set.m3u", "a.chd\nb.chd\n")]);
+
+        Assert.DoesNotContain(change.Details, line => line.Contains("Crash.m3u"));
+        Assert.DoesNotContain(change.Details, line => line.StartsWith("playlist:"));
+        Assert.Contains(change.Details, line => line.StartsWith("copy mmc/ROMS/PS/Set.m3u"));
     }
 }

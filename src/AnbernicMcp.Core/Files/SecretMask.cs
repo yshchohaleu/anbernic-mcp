@@ -1,3 +1,4 @@
+using System.Text;
 using System.Text.RegularExpressions;
 
 namespace AnbernicMcp.Files;
@@ -17,10 +18,50 @@ public static partial class SecretMask
         RegexOptions.IgnoreCase | RegexOptions.Multiline)]
     private static partial Regex Secret();
 
-    public static string Mask(string text) => Secret().Replace(text, match =>
+    public static string Mask(string text) => Cover(text, _ => Placeholder);
+
+    /// <summary>
+    /// The text with each secret swapped for a numbered marker, so that it can be worked on without its secrets
+    /// having any say in the result. The text must not contain the character U+0000.
+    /// </summary>
+    public static string Hide(string text, out IReadOnlyList<string> hidden)
+    {
+        var values = new List<string>();
+        hidden = values;
+        return Cover(text, value =>
+        {
+            values.Add(value);
+            return Marker(values.Count - 1);
+        });
+    }
+
+    /// <summary>Puts the hidden values back, or null when a marker was removed, copied or moved.</summary>
+    public static string? Restore(string text, IReadOnlyList<string> hidden)
+    {
+        var result = new StringBuilder();
+        var from = 0;
+        for (var number = 0; number < hidden.Count; number++)
+        {
+            var at = text.IndexOf(Marker(number), from, StringComparison.Ordinal);
+            if (at < 0) return null;
+
+            result.Append(text, from, at - from).Append(hidden[number]);
+            from = at + Marker(number).Length;
+        }
+
+        result.Append(text, from, text.Length - from);
+        // A marker left over would mean one was copied.
+        return text.Count(c => c == '\0') == 2 * hidden.Count ? result.ToString() : null;
+    }
+
+    // Numbered with a private-use character, so that nothing typed as ordinary text is found inside a marker.
+    private static string Marker(int number) => $"\0{(char)('\uE000' + number)}\0";
+
+    private static string Cover(string text, Func<string, string> cover) => Secret().Replace(text, match =>
     {
         var rest = match.Groups["value"].Value;
-        return match.Groups["head"].Value + Placeholder + rest[Value(match).Length..];
+        var value = Value(match);
+        return match.Groups["head"].Value + cover(value) + rest[value.Length..];
     });
 
     public static IReadOnlyList<(string Key, string Value)> Secrets(string text) =>

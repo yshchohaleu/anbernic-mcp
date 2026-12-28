@@ -44,6 +44,31 @@ public static partial class DiscSet
         ];
     }
 
+    /// <summary>What a playlist may list. Anything else given with a game belongs to it: patches, .sbi, .sub.</summary>
+    private static readonly HashSet<string> DiscImages = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ".cue", ".gdi", ".ccd", ".mds", ".chd", ".iso", ".pbp", ".cdi", ".cso", ".bin", ".img",
+        ".adf", ".dsk", ".d64", ".d88", ".fdi", ".hdm", ".xdf", ".fds", ".ipf", ".st", ".msa",
+    };
+
+    /// <summary>Which of the given files are discs of their own.</summary>
+    public static IReadOnlyList<string> Discs(IReadOnlyList<string> files)
+    {
+        // An image named like a description beside it (g.ccd and g.img) is that disc's data.
+        var described = files.Where(file => HasExtension(file, ".cue", ".gdi", ".ccd", ".mds"))
+            .Select(Path.GetFileNameWithoutExtension)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+        return
+        [
+            .. files.Where(file => DiscImages.Contains(Path.GetExtension(file)) &&
+                !(HasExtension(file, ".bin", ".img") && described.Contains(Path.GetFileNameWithoutExtension(file)))),
+        ];
+    }
+
+    private static bool HasExtension(string file, params string[] extensions) =>
+        extensions.Contains(Path.GetExtension(file), StringComparer.OrdinalIgnoreCase);
+
     /// <summary>The text of an .m3u for two or more discs, or null for one.</summary>
     public static string? Playlist(IReadOnlyList<string> discFileNames) =>
         discFileNames.Count < 2 ? null : string.Concat(discFileNames.Select(name => name + "\n"));
