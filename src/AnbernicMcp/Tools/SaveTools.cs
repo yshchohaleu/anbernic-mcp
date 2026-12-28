@@ -31,4 +31,13 @@ internal sealed class SaveTools(SaveBackups saves)
     [Description("Lists the save backups on this PC, newest first.")]
     public Task<string> ListBackups() => ToolRunner.RunAsync(
         () => Task.FromResult(ToolRunner.ToJson(new { Backups = saves.List() })));
+
+    [McpServerTool(Name = "plan_restore", ReadOnly = true)]
+    [Description("Prepares putting saves from a backup back on the handheld and shows what would change. " +
+                 "Nothing is written until apply_change. Only files that differ are written, and none are removed.")]
+    public Task<string> PlanRestore(
+        [Description("The backup's name, from list_backups.")] string backup,
+        [Description("Restore only what is under this path, such as MUOS/pickles/sram.")] string? only = null,
+        CancellationToken cancellationToken = default) => ToolRunner.RunAsync(async () =>
+            ToolRunner.Planned(await saves.PlanRestoreAsync(backup, only, cancellationToken)));
 }

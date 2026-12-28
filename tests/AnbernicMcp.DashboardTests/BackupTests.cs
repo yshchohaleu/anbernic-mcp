@@ -38,8 +38,9 @@ public class BackupTests(DashboardFixture dashboard) : IAsyncLifetime
     {
         client ??= _client;
         time ??= TimeProvider.System;
-        return new SaveBackups(client, new CardLayout(client), new DeviceState(client, time),
-            new BackupStore(_pc, client, time), time);
+        var store = new BackupStore(_pc, client, time);
+        return new SaveBackups(client, new CardLayout(client), new DeviceState(client, time), store,
+            new DeviceWriter(client, store), new PendingChanges(time, client.EnsureUnlockedAsync), time);
     }
 
     private Task Card(string path, string text) => dashboard.WriteFileAsync(path, Encoding.UTF8.GetBytes(text));
