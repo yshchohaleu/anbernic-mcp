@@ -18,6 +18,7 @@ builder.Services
     .WithTools<DeviceTools>()
     .WithTools<FileTools>()
     .WithTools<ChangeTools>()
-    .WithTools<GameTools>();
+    .WithTools<GameTools>()
+    .WithTools<SaveTools>();
 
 await builder.Build().RunAsync();

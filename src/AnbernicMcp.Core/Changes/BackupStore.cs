@@ -29,7 +29,7 @@ public sealed class BackupStore(string backupDir, DashboardClient client, TimePr
     /// <summary>Copies a device file to <c>folder/root/path</c> on the PC.</summary>
     public async Task KeepAsync(DevicePath file, string folder, CancellationToken ct)
     {
-        var target = Path.Combine([folder, file.Root, .. file.Relative.Split('/').Select(PcName)]);
+        var target = PathIn(folder, file);
         Directory.CreateDirectory(Path.GetDirectoryName(target)!);
 
         var partial = target + ".partial";
@@ -37,6 +37,10 @@ public sealed class BackupStore(string backupDir, DashboardClient client, TimePr
             await client.DownloadAsync(file, copy, ct);
         File.Move(partial, target, overwrite: true);
     }
+
+    /// <summary>Where the copy of a device file is kept below a folder on the PC.</summary>
+    public static string PathIn(string folder, DevicePath file) =>
+        Path.Combine([folder, file.Root, .. file.Relative.Split('/').Select(PcName)]);
 
     /// <summary>A device file name as Windows can store it.</summary>
     public static string PcName(string name)

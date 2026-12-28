@@ -9,7 +9,7 @@ namespace AnbernicMcp.Tools;
 internal sealed class ChangeTools(PendingChanges changes)
 {
     /// <summary>Passes progress on in the order it is reported. System.Progress may not keep the order.</summary>
-    private sealed class Forward(IProgress<ProgressNotificationValue> to) : IProgress<TransferProgress>
+    internal sealed class Forward(IProgress<ProgressNotificationValue> to) : IProgress<TransferProgress>
     {
         public void Report(TransferProgress value) => to.Report(new ProgressNotificationValue
         {
