@@ -1,0 +1,184 @@
+using System.Text;
+using AnbernicMcp.Changes;
+using AnbernicMcp.Dashboard;
+using AnbernicMcp.Device;
+using AnbernicMcp.Games;
+
+namespace AnbernicMcp.DashboardTests;
+
+[Collection("dashboard")]
+public class InstallApplyTests(DashboardFixture dashboard) : IAsyncLifetime
+{
+    private static CancellationToken Ct => TestContext.Current.CancellationToken;
+
+    private readonly string _pc = Directory.CreateTempSubdirectory("anbernic-apply").FullName;
+    private DashboardClient _client = null!;
+
+    private sealed record Server(PendingChanges Changes, InstallPlanner Planner);
+
+    public async ValueTask InitializeAsync()
+    {
+        await dashboard.ResetCardsAsync();
+        _client = await dashboard.UnlockedClientAsync();
+        await Card("/mnt/mmc/ROMS/PS/x.chd", "x");
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        await dashboard.ResetCardsAsync();
+        Directory.Delete(_pc, recursive: true);
+    }
+
+    private Server ServerFor(DashboardClient client)
+    {
+        var layout = new CardLayout(client);
+        var changes = new PendingChanges(TimeProvider.System, client.EnsureUnlockedAsync);
+        var backups = new BackupStore(Path.Combine(_pc, "backups"), client, TimeProvider.System);
+        return new Server(changes, new InstallPlanner(client, layout, new Catalogues(client, layout),
+            new BiosInspector(client, layout), new DeviceWriter(client, backups), changes));
+    }
+
+    private string Pc(string name, string text)
+    {
+        var path = Path.Combine(_pc, name);
+        File.WriteAllText(path, text);
+        return path;
+    }
+
+    private Task Card(string path, string text) => dashboard.WriteFileAsync(path, Encoding.UTF8.GetBytes(text));
+
+    private async Task<string?> OnCard(string name) =>
+        await dashboard.ReadFileAsync($"/mnt/mmc/ROMS/PS/{name}") is { } bytes ? Encoding.UTF8.GetString(bytes) : null;
+
+    private Task<Listing?> Staging() => _client.BrowseAsync(DevicePath.Of("mmc", "MUOS/anbernic-staging"), Ct);
+
+    private Task<PlannedChange> Plan(Server server, bool overwrite = false, params string[] files) =>
+        server.Planner.PlanAsync(new InstallRequest("PS1", "Crash", files, "mmc", null, overwrite, []), Ct);
+
+    private Task<PlannedChange> PlanTwoDiscs(Server server) =>
+        Plan(server, false, Pc("d1.chd", "first disc"), Pc("d2.chd", "second disc"));
+
+    private static Task<string> Apply(Server server, PlannedChange change, IProgress<TransferProgress>? progress = null) =>
+        server.Changes.ApplyAsync(change.Id, change.Summary, progress, Ct);
+
+    private async Task<DashboardClient> Dropping(Func<HttpRequestMessage, bool> drop)
+    {
+        var client = new DashboardClient(dashboard.BaseUrl, new DroppingHandler(drop));
+        await client.UnlockAsync(await dashboard.CurrentCodeAsync(), Ct);
+        return client;
+    }
+
+    [Fact]
+    public async Task Two_disc_game_arrives_whole()
+    {
+        var server = ServerFor(_client);
+
+        var result = await Apply(server, await PlanTwoDiscs(server));
+
+        Assert.Equal("first disc", await OnCard("d1.chd"));
+        Assert.Equal("second disc", await OnCard("d2.chd"));
+        Assert.Equal("d1.chd\nd2.chd\n", await OnCard("Crash.m3u"));
+        Assert.Contains("mmc/ROMS/PS/Crash.m3u", result);
+        Assert.Null(await Staging());
+    }
+
+    [Fact]
+    public async Task A_new_folder_and_a_bios_file_arrive()
+    {
+        await dashboard.ExecAsync("rm -r /mnt/mmc/ROMS/PS");
+        await Card("/mnt/mmc/MUOS/info/manifest/core.json", """
+            { "Sony PlayStation": { "friendly": ["ps1", "ps"], "bios": [ { "file": "sub/scph101.bin", "hash": "" } ] } }
+            """);
+        var server = ServerFor(_client);
+        var change = await server.Planner.PlanAsync(new InstallRequest(
+            "PS1", "Crash", [Pc("crash.chd", "game")], "mmc", "PS", false, [Pc("scph101.bin", "bios")]), Ct);
+
+        await Apply(server, change);
+
+        Assert.Equal("game", await OnCard("crash.chd"));
+        Assert.Equal("bios"u8.ToArray(), await dashboard.ReadFileAsync("/mnt/mmc/MUOS/bios/sub/scph101.bin"));
+    }
+
+    [Fact]
+    public async Task Replaced_file_is_copied_to_the_pc()
+    {
+        await Card("/mnt/mmc/ROMS/PS/crash.chd", "old");
+        var server = ServerFor(_client);
+
+        await Apply(server, await Plan(server, true, Pc("crash.chd", "newer")));
+
+        Assert.Equal("newer", await OnCard("crash.chd"));
+        var kept = Assert.Single(Directory.EnumerateFiles(Path.Combine(_pc, "backups"), "*", SearchOption.AllDirectories));
+        Assert.EndsWith(Path.Combine("mmc", "ROMS", "PS", "crash.chd"), kept);
+        Assert.Equal("old", await File.ReadAllTextAsync(kept, Ct));
+    }
+
+    [Fact]
+    public async Task Drop_during_upload_changes_nothing()
+    {
+        var uploads = 0;
+        using var flaky = await Dropping(request => request.Method == HttpMethod.Put && ++uploads == 2);
+        var broken = ServerFor(flaky);
+        var change = await PlanTwoDiscs(broken);
+
+        var error = await Assert.ThrowsAsync<AnbernicException>(() => Apply(broken, change));
+
+        Assert.Equal(ErrorKind.Unreachable, error.Kind);
+        Assert.Contains("Nothing on the handheld was changed", error.Message);
+        Assert.Null(await OnCard("d1.chd"));
+        Assert.Null(await OnCard("d2.chd"));
+        Assert.Null(await OnCard("Crash.m3u"));
+
+        var server = ServerFor(_client);
+        await Apply(server, await PlanTwoDiscs(server));
+
+        Assert.Equal("d1.chd\nd2.chd\n", await OnCard("Crash.m3u"));
+        Assert.Null(await Staging());
+    }
+
+    [Fact]
+    public async Task Drop_during_move_reports_what_moved()
+    {
+        var moves = 0;
+        using var flaky = await Dropping(
+            request => request.RequestUri!.AbsolutePath.Contains("/move/") && ++moves == 2);
+        var broken = ServerFor(flaky);
+        var change = await PlanTwoDiscs(broken);
+
+        var error = await Assert.ThrowsAsync<AnbernicException>(() => Apply(broken, change));
+
+        Assert.Contains("Moved into place: mmc/ROMS/PS/d1.chd.", error.Message);
+        Assert.Contains("Not moved: mmc/ROMS/PS/d2.chd, mmc/ROMS/PS/Crash.m3u.", error.Message);
+        Assert.Equal("first disc", await OnCard("d1.chd"));
+        Assert.Null(await OnCard("Crash.m3u"));
+
+        var server = ServerFor(_client);
+        var again = await PlanTwoDiscs(server);
+        Assert.Contains(again.Details, line => line.StartsWith("skip mmc/ROMS/PS/d1.chd"));
+        await Apply(server, again);
+
+        Assert.Equal("d1.chd\nd2.chd\n", await OnCard("Crash.m3u"));
+        Assert.Null(await Staging());
+    }
+
+    private sealed class Recorded : IProgress<TransferProgress>
+    {
+        public List<TransferProgress> Reports { get; } = [];
+
+        public void Report(TransferProgress value) => Reports.Add(value);
+    }
+
+    [Fact]
+    public async Task Progress_ends_at_the_total()
+    {
+        var server = ServerFor(_client);
+        var progress = new Recorded();
+
+        await Apply(server, await PlanTwoDiscs(server), progress);
+
+        var total = "first disc".Length + "second disc".Length + "d1.chd\nd2.chd\n".Length;
+        Assert.All(progress.Reports, report => Assert.Equal(total, report.Total));
+        Assert.Equal(total, progress.Reports[^1].Done);
+        Assert.Equal(progress.Reports.Select(report => report.Done).Distinct().Order(), progress.Reports.Select(report => report.Done));
+    }
+}

@@ -22,7 +22,9 @@ public class InstallPlanTests(DashboardFixture dashboard) : IAsyncLifetime
         _client = await dashboard.UnlockedClientAsync();
         var layout = new CardLayout(_client);
         _planner = new InstallPlanner(_client, layout, new Catalogues(_client, layout),
-            new BiosInspector(_client, layout), new PendingChanges(TimeProvider.System, _client.EnsureUnlockedAsync));
+            new BiosInspector(_client, layout),
+            new DeviceWriter(_client, new BackupStore(Path.Combine(_pc, "backups"), _client, TimeProvider.System)),
+            new PendingChanges(TimeProvider.System, _client.EnsureUnlockedAsync));
     }
 
     public async ValueTask DisposeAsync()
@@ -179,6 +181,17 @@ public class InstallPlanTests(DashboardFixture dashboard) : IAsyncLifetime
         await Card("/mnt/mmc/ROMS/PS/x.chd");
 
         var error = await Fails(Plan([Pc("crash.chd")], title));
+
+        Assert.Equal(ErrorKind.Invalid, error.Kind);
+    }
+
+    [Fact]
+    public async Task A_file_name_too_long_for_the_card_is_refused()
+    {
+        await Card("/mnt/mmc/ROMS/PS/x.chd");
+
+        // 90 characters, but 270 bytes.
+        var error = await Fails(Plan([Pc(new string('\u20AC', 90) + ".chd")]));
 
         Assert.Equal(ErrorKind.Invalid, error.Kind);
     }

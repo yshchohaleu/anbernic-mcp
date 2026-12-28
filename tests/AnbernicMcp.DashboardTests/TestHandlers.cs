@@ -11,3 +11,12 @@ internal sealed class CountingHandler() : DelegatingHandler(new SocketsHttpHandl
         return base.SendAsync(request, cancellationToken);
     }
 }
+
+/// <summary>Stands in for Wi-Fi dropping at a chosen request.</summary>
+internal sealed class DroppingHandler(Func<HttpRequestMessage, bool> drop) : DelegatingHandler(new SocketsHttpHandler())
+{
+    protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
+        drop(request)
+            ? throw new HttpRequestException("The connection was lost.")
+            : base.SendAsync(request, cancellationToken);
+}

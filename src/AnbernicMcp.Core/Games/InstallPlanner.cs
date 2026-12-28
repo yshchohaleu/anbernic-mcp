@@ -21,7 +21,8 @@ public sealed record InstallRequest(
 
 /// <summary>Plans putting a game on the handheld: what goes where, shown before anything is copied.</summary>
 public sealed class InstallPlanner(
-    DashboardClient client, CardLayout layout, Catalogues catalogues, BiosInspector inspector, PendingChanges changes)
+    DashboardClient client, CardLayout layout, Catalogues catalogues, BiosInspector inspector, DeviceWriter writer,
+    PendingChanges changes)
 {
     private const int MaxTitle = 100;
     private const int MaxSummary = 200;
@@ -92,7 +93,25 @@ public sealed class InstallPlanner(
             Summary(request.Title, folder, copied),
             await DetailsAsync(system, wanted, discs, ct),
             verify: token => VerifyAsync(wanted, token),
-            apply: (_, _) => throw new NotImplementedException($"Copying {items.Count} files is not built yet."));
+            apply: async (context, token) =>
+            {
+                await writer.StagedAsync(context.ChangeId, [.. items.Where(item => item.Action != CopyAction.Skip)
+                    .Select(item => new WriteItem(item.Destination, item.Bytes, item.Stage, () => Open(item)))],
+                    context.Progress, token);
+                return Report(request.Title, items);
+            });
+    }
+
+    private static Stream Open(CopyItem item) =>
+        item.SourceFile is null ? new MemoryStream(item.Content!) : File.OpenRead(item.SourceFile);
+
+    private static string Report(string title, IReadOnlyList<CopyItem> items)
+    {
+        var written = items.Where(item => item.Action != CopyAction.Skip).Select(item => item.Destination.ToString());
+        var skipped = items.Where(item => item.Action == CopyAction.Skip).Select(item => item.Destination.ToString())
+            .ToList();
+        return $"Installed {title}. Written: {string.Join(", ", written)}." +
+               (skipped.Count == 0 ? "" : $" Already there: {string.Join(", ", skipped)}.");
     }
 
     /// <summary>The given files with their tracks, and which of them are discs.</summary>
@@ -336,10 +355,10 @@ public sealed class InstallPlanner(
     /// <summary>Refuses what the card's file system cannot hold, or would hide.</summary>
     private static void CheckName(string name, string what)
     {
-        if (name.Length == 0 || name.IndexOfAny(['\\', '/', ':', '*', '?', '"', '<', '>', '|']) >= 0 ||
+        if (name.Length == 0 || Encoding.UTF8.GetByteCount(name) > 255 || name.IndexOfAny(['\\', '/', ':', '*', '?', '"', '<', '>', '|']) >= 0 ||
             name.Any(char.IsControl) || name.StartsWith('.') || name.EndsWith('.') || name.EndsWith(' '))
             throw Invalid($"The {what} '{PendingChanges.Clamp(name)}' cannot be used on the card. It may not be " +
-                          "empty, start with a dot, end with a dot or space, or contain \\ / : * ? \" < > |.");
+                          "empty or very long, start with a dot, end with a dot or space, or contain \\ / : * ? \" < > |.");
     }
 
     private static AnbernicException Changed(string what) => new(ErrorKind.Refused,

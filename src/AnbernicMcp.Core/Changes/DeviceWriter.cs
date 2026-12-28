@@ -1,11 +1,19 @@
+using System.Diagnostics;
 using AnbernicMcp.Dashboard;
 using AnbernicMcp.Device;
+using AnbernicMcp.Games;
 
 namespace AnbernicMcp.Changes;
 
-/// <summary>Writes one file to the handheld, keeping a copy of whatever it replaces.</summary>
+/// <summary>One file to put on the handheld as part of a larger copy.</summary>
+public sealed record WriteItem(DevicePath Destination, long Bytes, CopyStage Stage, Func<Stream> Open);
+
+/// <summary>Writes files to the handheld, keeping a copy of whatever they replace.</summary>
 public sealed class DeviceWriter(DashboardClient client, BackupStore backups)
 {
+    private const string Staging = "MUOS/anbernic-staging";
+    private const int MaxStagedName = 100;
+
     public async Task ReplaceAsync(DevicePath file, byte[] content, CancellationToken ct)
     {
         if (await client.FindAsync(file, ct) is { } existing)
@@ -16,5 +24,119 @@ public sealed class DeviceWriter(DashboardClient client, BackupStore backups)
         }
 
         await client.UploadAsync(file, new MemoryStream(content), content.Length, null, ct);
+    }
+
+    /// <summary>
+    /// Copies every file into a staging folder first and moves them into place only when all have arrived, so
+    /// that a dropped connection leaves the game list and saves as they were.
+    /// </summary>
+    public async Task StagedAsync(
+        string changeId, IReadOnlyList<WriteItem> items, IProgress<TransferProgress>? progress, CancellationToken ct)
+    {
+        var cards = items.Select(item => item.Destination.Root).Distinct().ToList();
+        var staged = items.Select((item, index) => DevicePath.Of(item.Destination.Root,
+            item.Destination.Name.Length > MaxStagedName
+                ? $"{Staging}/{changeId}/{index}"
+                : $"{Staging}/{changeId}/{index}-{item.Destination.Name}")).ToList();
+
+        try
+        {
+            // Left over from a copy that was cut off.
+            await RemoveStagingAsync(cards, ct);
+            await UploadAsync(items, staged, progress, ct);
+
+            string? folder = null;
+            foreach (var item in items)
+                if (await client.FindAsync(item.Destination, ct) is not null)
+                    await backups.KeepAsync(item.Destination, folder ??= backups.NewReplacedFolder(), ct);
+        }
+        catch (Exception e) when (e is AnbernicException or IOException or UnauthorizedAccessException)
+        {
+            throw new AnbernicException(e is AnbernicException known ? known.Kind : ErrorKind.Unavailable,
+                $"Nothing on the handheld was changed. {e.Message} Plan it again to retry.", e);
+        }
+
+        await MoveAsync(items, staged, ct);
+
+        try
+        {
+            await RemoveStagingAsync(cards, ct);
+        }
+        catch (AnbernicException)
+        {
+            // Everything is in place. The empty folders are removed by the next copy.
+        }
+    }
+
+    private async Task RemoveStagingAsync(IEnumerable<string> cards, CancellationToken ct)
+    {
+        foreach (var card in cards)
+            await client.RemoveStagingAsync(DevicePath.Of(card, Staging), ct);
+    }
+
+    private async Task UploadAsync(
+        IReadOnlyList<WriteItem> items, IReadOnlyList<DevicePath> staged,
+        IProgress<TransferProgress>? progress, CancellationToken ct)
+    {
+        var total = items.Sum(item => item.Bytes);
+        var meter = new Meter(progress, total);
+        long before = 0;
+        for (var index = 0; index < items.Count; index++)
+        {
+            var item = items[index];
+            var message = $"Copying {item.Destination.Name} ({index + 1} of {items.Count})";
+            var offset = before;
+            await using var content = item.Open();
+            await client.UploadAsync(staged[index], content, item.Bytes,
+                new Forward(sent => meter.Report(offset + sent, message)), ct);
+            before += item.Bytes;
+            meter.Report(before, message);
+        }
+    }
+
+    private async Task MoveAsync(IReadOnlyList<WriteItem> items, IReadOnlyList<DevicePath> staged, CancellationToken ct)
+    {
+        // Data first, then the files that name it, so that the menu never shows a game that is not all there.
+        var order = Enumerable.Range(0, items.Count).OrderBy(index => items[index].Stage).ToList();
+        var moved = new List<DevicePath>();
+        try
+        {
+            foreach (var index in order)
+            {
+                await client.MoveAsync(staged[index], items[index].Destination, ct);
+                moved.Add(items[index].Destination);
+            }
+        }
+        catch (AnbernicException e)
+        {
+            var left = order.Skip(moved.Count).Select(index => items[index].Destination);
+            throw new AnbernicException(e.Kind,
+                $"The copy stopped part way through. {e.Message} " +
+                $"Moved into place: {(moved.Count == 0 ? "nothing" : string.Join(", ", moved))}. " +
+                $"Not moved: {string.Join(", ", left)}. Plan it again; files that arrived are skipped.", e);
+        }
+    }
+
+    /// <summary>Passes each report on at once; System.Progress may deliver them later and out of order.</summary>
+    private sealed class Forward(Action<long> report) : IProgress<long>
+    {
+        public void Report(long value) => report(value);
+    }
+
+    /// <summary>Reports progress often enough to show a long copy is alive, without a message per block.</summary>
+    private sealed class Meter(IProgress<TransferProgress>? progress, long total)
+    {
+        private static readonly TimeSpan Every = TimeSpan.FromSeconds(1);
+        private readonly Stopwatch _since = Stopwatch.StartNew();
+        private long _reported;
+
+        public void Report(long done, string message)
+        {
+            if (done <= _reported || (done < total && _since.Elapsed < Every)) return;
+
+            _reported = done;
+            _since.Restart();
+            progress?.Report(new TransferProgress(done, total, message));
+        }
     }
 }
