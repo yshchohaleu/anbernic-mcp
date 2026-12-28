@@ -7,11 +7,11 @@ public sealed record RunningContent(string Name, string System, string Core);
 
 public sealed record DeviceStatus(
     long Epoch, string Version, string Build, int? BatteryPercent, bool Charging,
-    string Process, string? Module, RunningContent? Content, JsonElement Storage);
+    string Process, string? Module, RunningContent? Content, JsonElement Storage, string? Model);
 
 internal sealed record StatusReply(long Epoch, DeviceReply Device, BatteryReply? Battery, RunningReply Running, JsonElement Storage);
 
-internal sealed record DeviceReply(string Version, string Build);
+internal sealed record DeviceReply(string Version, string Build, string? Name);
 
 internal sealed record BatteryReply(int? Capacity, bool Charging);
 
@@ -30,7 +30,7 @@ public sealed class DeviceState(DashboardClient client, TimeProvider time)
         return new DeviceStatus(
             reply.Epoch, reply.Device.Version, reply.Device.Build,
             reply.Battery?.Capacity, reply.Battery?.Charging ?? false,
-            reply.Running.Process, reply.Running.Module, reply.Running.Content, reply.Storage);
+            reply.Running.Process, reply.Running.Module, reply.Running.Content, reply.Storage, reply.Device.Name);
     }
 
     public Task<JsonElement> ReadDetailAsync(CancellationToken ct) =>

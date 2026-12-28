@@ -2,6 +2,7 @@ using AnbernicMcp.Changes;
 using AnbernicMcp.Dashboard;
 using AnbernicMcp.Device;
 using AnbernicMcp.Files;
+using AnbernicMcp.Games;
 using AnbernicMcp.Screen;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -26,5 +27,9 @@ public static class Registration
             services.GetRequiredService<DashboardClient>(),
             services.GetRequiredService<TimeProvider>()))
         .AddSingleton<DeviceWriter>()
-        .AddSingleton<EditPlanner>();
+        .AddSingleton<EditPlanner>()
+        .AddSingleton<Catalogues>()
+        .AddSingleton<BiosInspector>()
+        .AddSingleton(services => new PortCatalogue(services.GetRequiredService<DashboardClient>()))
+        .AddSingleton<GameCheck>();
 }

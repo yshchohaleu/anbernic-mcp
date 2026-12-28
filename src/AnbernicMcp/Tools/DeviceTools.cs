@@ -33,6 +33,7 @@ internal sealed class DeviceTools(DashboardClient client, DeviceState state, Car
 
         return ToolRunner.ToJson(new
         {
+            status.Model,
             status.Version,
             status.Build,
             status.BatteryPercent,

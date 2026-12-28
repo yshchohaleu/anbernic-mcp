@@ -17,6 +17,7 @@ builder.Services
     .WithStdioServerTransport()
     .WithTools<DeviceTools>()
     .WithTools<FileTools>()
-    .WithTools<ChangeTools>();
+    .WithTools<ChangeTools>()
+    .WithTools<GameTools>();
 
 await builder.Build().RunAsync();

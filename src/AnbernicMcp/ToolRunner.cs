@@ -1,5 +1,6 @@
 using System.Text.Encodings.Web;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using AnbernicMcp.Changes;
 using ModelContextProtocol;
 
@@ -12,6 +13,7 @@ internal static class ToolRunner
         PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower,
         // File names are shown as they are, not as \u escapes.
         Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
+        Converters = { new JsonStringEnumConverter(JsonNamingPolicy.SnakeCaseLower) },
     };
 
     /// <summary>Runs a tool so that an expected failure reaches Claude as its own message.</summary>
