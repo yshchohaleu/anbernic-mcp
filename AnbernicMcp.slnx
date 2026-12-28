@@ -1,0 +1,5 @@
+<Solution>
+  <Project Path="src/AnbernicMcp.Core/AnbernicMcp.Core.csproj" />
+  <Project Path="src/AnbernicMcp/AnbernicMcp.csproj" />
+  <Project Path="tests/AnbernicMcp.Tests/AnbernicMcp.Tests.csproj" />
+</Solution>
