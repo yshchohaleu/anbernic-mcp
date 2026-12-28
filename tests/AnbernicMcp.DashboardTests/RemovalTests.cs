@@ -38,11 +38,13 @@ public class RemovalTests(DashboardFixture dashboard) : IAsyncLifetime
         Directory.Delete(_pc, recursive: true);
     }
 
-    private (RemovalPlanner, PendingChanges) Build(DashboardClient client, Func<long?>? freeBytes = null)
+    private (RemovalPlanner, PendingChanges) Build(
+        DashboardClient client, Func<long?>? freeBytes = null, TimeSpan? renewEvery = null)
     {
         var store = new BackupStore(_pc, client, TimeProvider.System, freeBytes);
         var changes = new PendingChanges(TimeProvider.System, client.EnsureUnlockedAsync);
-        return (new RemovalPlanner(client, new DeviceState(client, TimeProvider.System), store, changes), changes);
+        var state = new DeviceState(client, TimeProvider.System);
+        return (new RemovalPlanner(client, state, store, changes, renewEvery), changes);
     }
 
     private Task Card(string path, string text) =>
@@ -207,6 +209,29 @@ public class RemovalTests(DashboardFixture dashboard) : IAsyncLifetime
 
     private static bool IsDelete(HttpRequestMessage request) => request.Method == HttpMethod.Delete;
 
+    private static bool IsStatus(HttpRequestMessage request) =>
+        request.RequestUri!.AbsolutePath.EndsWith("/status.json");
+
+    private string[] CopyFolders()
+    {
+        var removed = Path.Combine(_pc, "removed");
+        return Directory.Exists(removed) ? Directory.GetDirectories(removed) : [];
+    }
+
+    /// <summary>Something that happens once, at the first status check after copying has begun.</summary>
+    private static InterferingHandler AfterCopying(Func<Task> happens)
+    {
+        var copying = false;
+        var happened = false;
+        return new InterferingHandler(async request =>
+        {
+            copying |= IsDownload(request);
+            if (!copying || happened || !IsStatus(request)) return;
+            happened = true;
+            await happens();
+        });
+    }
+
     /// <summary>A planner whose connection meets something on the way.</summary>
     private sealed record Connected(DashboardClient Client, RemovalPlanner Planner, PendingChanges Changes) : IDisposable
     {
@@ -216,11 +241,11 @@ public class RemovalTests(DashboardFixture dashboard) : IAsyncLifetime
             Changes.ApplyAsync(change.Id, change.Summary, null, ct);
     }
 
-    private async Task<Connected> ConnectAsync(DelegatingHandler handler)
+    private async Task<Connected> ConnectAsync(DelegatingHandler handler, TimeSpan? renewEvery = null)
     {
         var client = new DashboardClient(dashboard.BaseUrl, handler);
         await client.UnlockAsync(await dashboard.CurrentCodeAsync(), Ct);
-        var (planner, changes) = Build(client);
+        var (planner, changes) = Build(client, renewEvery: renewEvery);
         return new Connected(client, planner, changes);
     }
 
@@ -315,6 +340,7 @@ public class RemovalTests(DashboardFixture dashboard) : IAsyncLifetime
         var error = await Assert.ThrowsAsync<AnbernicException>(() => RemoveGame(handler));
 
         Assert.Contains("Nothing on the handheld was changed", error.Message);
+        Assert.Contains($"The copies made for it are in {Assert.Single(CopyFolders())}.", error.Message);
         await AssertAllThere();
     }
 
@@ -325,7 +351,7 @@ public class RemovalTests(DashboardFixture dashboard) : IAsyncLifetime
 
         var result = await RemoveGame(handler);
 
-        Assert.Contains("Left in place, because something new is in it: mmc/ROMS/PS/Game.", result);
+        Assert.Contains("Folders left in place, because something is still in them: mmc/ROMS/PS/Game.", result);
         Assert.Equal("new", await OnCard(Game + "/new.sav"));
         Assert.Null(await OnCard(Playlist));
     }
@@ -370,6 +396,7 @@ public class RemovalTests(DashboardFixture dashboard) : IAsyncLifetime
         Assert.Equal(ErrorKind.Unreachable, error.Kind);
         Assert.Contains("Nothing on the handheld was changed", error.Message);
         await AssertAllThere();
+        Assert.Empty(CopyFolders());
     }
 
     [Fact]
@@ -400,6 +427,110 @@ public class RemovalTests(DashboardFixture dashboard) : IAsyncLifetime
 
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => RemoveGame(handler, cancel.Token));
 
+        await AssertAllThere();
+        Assert.Empty(CopyFolders());
+    }
+
+    [Fact]
+    public async Task Cancelling_after_the_copy_removes_nothing_and_keeps_no_copy()
+    {
+        using var cancel = CancellationTokenSource.CreateLinkedTokenSource(Ct);
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(
+            () => RemoveGame(AfterCopying(cancel.CancelAsync), cancel.Token));
+
+        await AssertAllThere();
+        Assert.Empty(CopyFolders());
+    }
+
+    [Fact]
+    public async Task A_half_copy_that_cannot_be_deleted_is_named()
+    {
+        FileStream? held = null;
+        var handler = new DroppingHandler(request =>
+        {
+            if (!IsDownload(request) || !request.RequestUri!.AbsolutePath.Contains("Disc%202")) return false;
+            // Something on the PC, such as a virus scanner, has the first copy open.
+            var first = Directory.EnumerateFiles(_pc, "Disc 1.chd", SearchOption.AllDirectories).Single();
+            held = new FileStream(first, FileMode.Open, FileAccess.Read, FileShare.None);
+            return true;
+        });
+
+        try
+        {
+            var error = await Assert.ThrowsAsync<AnbernicException>(() => RemoveGame(handler));
+
+            Assert.Contains($"An unfinished copy is still in {Assert.Single(CopyFolders())}.", error.Message);
+        }
+        finally
+        {
+            held?.Dispose();
+        }
+    }
+
+    [Fact]
+    public async Task A_file_written_while_the_menus_are_checked_stops_the_removal()
+    {
+        var handler = AfterCopying(() => Card(Playlist, "a newer playlist"));
+
+        var error = await Assert.ThrowsAsync<AnbernicException>(() => RemoveGame(handler));
+
+        Assert.Contains("has changed since", error.Message);
+        Assert.Equal("a newer playlist", await OnCard(Playlist));
+    }
+
+    [Fact]
+    public async Task A_file_rewritten_while_deleting_is_left()
+    {
+        var handler = Meanwhile(IsDelete, () => Card(Disc2, "a newer disc"));
+
+        var result = await RemoveGame(handler);
+
+        Assert.StartsWith("Removed 2 files (10 B) from mmc.", result);
+        Assert.Contains("Left in place, changed since the removal was planned: mmc/ROMS/PS/Game/.hidden/Disc 2.chd.",
+            result);
+        Assert.Equal("a newer disc", await OnCard(Disc2));
+        Assert.Null(await OnCard(Disc1));
+        Assert.Null(await OnCard(Playlist));
+    }
+
+    [Fact]
+    public async Task A_long_copy_keeps_the_handheld_unlocked()
+    {
+        var holding = false;
+        var held = false;
+        var renewals = 0;
+        using var connected = await ConnectAsync(new InterferingHandler(async request =>
+        {
+            if (holding && request.RequestUri!.AbsolutePath.EndsWith("/api/auth")) renewals++;
+            if (held || !IsDownload(request)) return;
+            held = holding = true;
+            await Task.Delay(TimeSpan.FromSeconds(1), Ct);
+            holding = false;
+        }), renewEvery: TimeSpan.FromMilliseconds(100));
+        var change = await connected.Planner.PlanAsync("mmc", [Game], true, Ct);
+
+        await connected.Apply(change, Ct);
+
+        // Asked while one file was still on its way, which is what a single big file needs.
+        Assert.True(renewals > 0);
+    }
+
+    [Fact]
+    public async Task A_session_lost_while_copying_removes_nothing()
+    {
+        var lost = false;
+        var handler = new InterferingHandler(request =>
+        {
+            lost |= IsDownload(request);
+            if (lost) request.Headers.Remove("X-muOS-Session");
+            return Task.CompletedTask;
+        });
+
+        var error = await Assert.ThrowsAsync<AnbernicException>(() => RemoveGame(handler));
+
+        Assert.Equal(ErrorKind.NeedsUnlock, error.Kind);
+        Assert.Contains("Nothing on the handheld was changed", error.Message);
         await AssertAllThere();
     }
 

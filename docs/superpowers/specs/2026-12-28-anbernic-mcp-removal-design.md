@@ -1,6 +1,6 @@
 # Removing files from the handheld: design
 
-Date: 2026-12-28. Status: approved 2026-12-28. Nothing is built.
+Date: 2026-12-28. Status: approved 2026-12-28. Built; not yet tried on the handheld.
 
 Adds to [the main design](2026-12-28-anbernic-mcp-design.md) and replaces its "No deleting" rule.
 
@@ -56,13 +56,13 @@ Saves and save states stay when a game is removed, unless they are named.
 
 **Applying:**
 
-1. Check that the handheld is in its menus with nothing running, and that the files, sizes and dates match the plan.
-2. Copy everything to `<backup dir>\removed\<date-time>\<root>\<path>`. A copy counts when it arrived whole and its size matches. Two files never share one copy, even if Windows would give them the same name. If any copy fails, nothing is removed. Links are not copied: removing one leaves what it points to.
-3. Check step 1 again, because copying takes time.
-4. Delete the files that name others first (`.m3u`, `.cue`, `.gdi`, `.sh`), then the rest.
+1. Check that the handheld is in its menus with nothing running, then that the files, sizes and dates match the plan.
+2. Copy everything to `<backup dir>\removed\<date-time>\<root>\<path>`. A copy counts when it arrived whole and its size matches. Two files never share one copy, even if Windows would give them the same name. If any copy fails, nothing is removed and what was copied is deleted from the PC. Links are not copied: removing one leaves what it points to. The unlock is renewed while copying.
+3. Check step 1 and the unlock again, because copying takes time. If this refuses, the finished copies stay and the answer says where.
+4. Delete the files that name others first (`.m3u`, `.cue`, `.gdi`, `.sh`), then the rest. Each folder is listed again just before its files are deleted; a file that has changed since the plan is left, and the answer says so.
 5. Delete a folder only once it is empty. The dashboard deletes a folder with everything in it, so anything that appeared since step 3 stays, and the answer says so.
 
-Cancelling during the copy removes nothing. Once deleting starts it runs to the end. If the connection drops part way, the answer says what is gone and what is left, and a new plan finishes the job.
+Cancelling during the copy removes nothing and leaves no copy. Once deleting starts it runs to the end. If the connection drops part way, the answer says what is gone and what is left, and a new plan finishes the job.
 
 ## Also changes
 

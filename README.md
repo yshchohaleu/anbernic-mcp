@@ -63,7 +63,8 @@ Under `ANBERNIC_BACKUP_DIR`:
 
 - `saves\<date_time>\` holds each save backup with a `manifest.json` of sizes, dates and hashes.
 - `replaced\<date-time>\` holds every file that a change overwrote.
-- `removed\<date-time>\` holds every file that a removal took off a card, if a copy was kept.
+- `removed\<date-time>\` holds the copies made for a removal. A copy that did not finish is deleted. If a removal
+  stops after copying and changes nothing, its copies stay and the message names the folder.
 
 Nothing there is pruned. Ports that keep saves inside their own folder are not covered.
 

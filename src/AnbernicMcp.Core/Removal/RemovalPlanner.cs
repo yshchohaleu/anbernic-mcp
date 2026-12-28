@@ -9,7 +9,8 @@ namespace AnbernicMcp.Removal;
 /// unless told not to, then removes it.
 /// </summary>
 public sealed class RemovalPlanner(
-    DashboardClient client, DeviceState state, BackupStore backups, PendingChanges changes)
+    DashboardClient client, DeviceState state, BackupStore backups, PendingChanges changes,
+    TimeSpan? renewEvery = null)
 {
     private const int MaxListed = 500;
     private const int MaxNamed = 20;
@@ -43,6 +44,9 @@ public sealed class RemovalPlanner(
         // Run before anything is copied or removed: the card may have changed, or a game may have been started.
         async Task Unchanged(CancellationToken token)
         {
+            await state.EnsureInMenusAsync(token);
+
+            // The listing comes last, so that nothing written while the menus were awaited goes unseen.
             Selection now;
             try
             {
@@ -55,8 +59,6 @@ public sealed class RemovalPlanner(
 
             if (!now.Files.SequenceEqual(selected.Files) || !now.Folders.SequenceEqual(selected.Folders))
                 throw Changed(card);
-
-            await state.EnsureInMenusAsync(token);
         }
 
         return changes.Add(
@@ -73,32 +75,65 @@ public sealed class RemovalPlanner(
         string? copies = null;
         if (keepCopy)
         {
+            var complete = false;
             try
             {
                 copies = backups.NewRemovedFolder();
-                await CopyAsync(selected.Files, copies, progress, ct);
-                // Copying can take minutes.
+                await StayingUnlockedAsync(() => CopyAsync(selected.Files, copies, progress, ct), ct);
+                complete = true;
+
+                // Copying can take minutes: the card, the game or the session may not be what they were.
                 await unchanged(ct);
+                await client.EnsureUnlockedAsync(ct);
+                ct.ThrowIfCancellationRequested();
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                // Nobody would be told where it is.
+                if (copies is not null) Discard(copies);
+                throw;
             }
             catch (Exception e) when (e is AnbernicException or IOException or UnauthorizedAccessException)
             {
-                throw DeviceWriter.Untouched(e);
+                var untouched = DeviceWriter.Untouched(e);
+                var note =
+                    copies is null ? null :
+                    complete ? $"The copies made for it are in {copies}." :
+                    Discard(copies) ? null : $"An unfinished copy is still in {copies}.";
+                throw note is null
+                    ? untouched
+                    : new AnbernicException(untouched.Kind, $"{untouched.Message} {note}", e);
             }
         }
 
         ct.ThrowIfCancellationRequested();
 
         // Giving up from here on would leave a game with some of its files gone.
-        var files = selected.Files.OrderBy(file => Rank(file.Path)).Select(file => file.Path).ToList();
+        // Folder by folder within each rank, so that one listing serves the files that go together.
+        var files = selected.Files
+            .OrderBy(file => Rank(file.Path))
+            .ThenBy(file => file.Path.Parent!.Relative, StringComparer.Ordinal)
+            .ToList();
         var deepest = selected.Folders.OrderByDescending(folder => folder.Relative.Count(c => c == '/')).ToList();
-        var pending = files.Concat(deepest).ToList();
+        var pending = files.Select(file => file.Path).Concat(deepest).ToList();
+        var changed = new List<DevicePath>();
         var kept = new List<DevicePath>();
         var done = 0;
         try
         {
+            DevicePath? listed = null;
+            Listing? there = null;
             foreach (var file in files)
             {
-                await client.RemoveFileAsync(file, CancellationToken.None);
+                // Deleting takes a while too, so each folder is looked at again just before its files go.
+                if (file.Path.Parent != listed)
+                {
+                    listed = file.Path.Parent!;
+                    there = await client.BrowseAsync(listed, CancellationToken.None);
+                }
+
+                if (HasChanged(file, there)) changed.Add(file.Path);
+                else await client.RemoveFileAsync(file.Path, CancellationToken.None);
                 done++;
             }
 
@@ -112,16 +147,81 @@ public sealed class RemovalPlanner(
         {
             throw new AnbernicException(e.Kind,
                 $"The removal stopped part way through. {e.Message} " +
-                $"Removed: {Names(pending.Take(done).Except(kept).ToList())}. " +
-                $"Not removed: {Names(pending.Skip(done).ToList())}. " +
+                $"Removed: {Names(pending.Take(done).Except(changed).Except(kept).ToList())}. " +
+                $"Not removed: {Names([.. changed, .. kept, .. pending.Skip(done)])}. " +
                 (copies is null ? "" : $"Copies of all the files are in {copies}. ") +
                 "Plan it again to finish.", e);
         }
 
-        var total = selected.Files.Where(file => !file.IsLink).Sum(file => file.Bytes);
-        return $"Removed {Count(files.Count, "file")} ({ByteSize.Format(total)}) from {card}." +
+        var removed = files.Where(file => !changed.Contains(file.Path)).ToList();
+        var total = removed.Where(file => !file.IsLink).Sum(file => file.Bytes);
+        return $"Removed {Count(removed.Count, "file")} ({ByteSize.Format(total)}) from {card}." +
                (copies is null ? " No copy was kept." : $" Copies are in {copies}.") +
-               (kept.Count == 0 ? "" : $" Left in place, because something new is in it: {Names(kept)}.");
+               (changed.Count == 0 ? "" : $" Left in place, changed since the removal was planned: {Names(changed)}.") +
+               (kept.Count == 0 ? "" : $" Folders left in place, because something is still in them: {Names(kept)}.");
+    }
+
+    /// <summary>
+    /// Whether what is listed under a planned file's name is something else now. A folder there would be deleted
+    /// with everything in it. A file no longer listed is left to the delete, which also notices a missing card.
+    /// </summary>
+    private static bool HasChanged(Item planned, Listing? there) =>
+        there?.Items.FirstOrDefault(item => item.Name == planned.Path.Name) is { } now &&
+        (now.IsLink != planned.IsLink || (now.IsDirectory && !now.IsLink) ||
+         now.Bytes != planned.Bytes || now.Modified != planned.Modified);
+
+    // Only changes and asking about the lock keep a session alive. It ends after 30 minutes without either, and
+    // copying is neither.
+    private async Task StayingUnlockedAsync(Func<Task> work, CancellationToken ct)
+    {
+        using var finished = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        var renewing = RenewAsync(finished.Token);
+        try
+        {
+            await work();
+        }
+        finally
+        {
+            await finished.CancelAsync();
+            await renewing;
+        }
+    }
+
+    private async Task RenewAsync(CancellationToken ct)
+    {
+        using var timer = new PeriodicTimer(renewEvery ?? TimeSpan.FromMinutes(5));
+        try
+        {
+            while (await timer.WaitForNextTickAsync(ct))
+            {
+                try
+                {
+                    await client.EnsureUnlockedAsync(ct);
+                }
+                catch (AnbernicException)
+                {
+                    // The checks after the copy meet the same thing and say so.
+                }
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            // The work is over.
+        }
+    }
+
+    /// <summary>Deletes copies that no removal came of. False when the PC would not let them go.</summary>
+    private static bool Discard(string folder)
+    {
+        try
+        {
+            Directory.Delete(folder, recursive: true);
+            return true;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            return false;
+        }
     }
 
     private async Task CopyAsync(
