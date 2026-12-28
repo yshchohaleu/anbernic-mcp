@@ -6,4 +6,7 @@ public enum ErrorKind { Invalid, Unreachable, NeedsUnlock, Refused, NotFound, Bu
 public sealed class AnbernicException(ErrorKind kind, string message, Exception? inner = null) : Exception(message, inner)
 {
     public ErrorKind Kind { get; } = kind;
+
+    /// <summary>The dashboard's HTTP status, when the error is one it sent.</summary>
+    public int? HttpStatus { get; init; }
 }

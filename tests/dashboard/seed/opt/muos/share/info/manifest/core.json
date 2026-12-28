@@ -1,0 +1,17 @@
+{
+  "Sony PlayStation": {
+    "bios": [
+      { "file": "scph101.bin", "hash": "6E3735FF4C7DC899EE98981385F6F3D0" },
+      { "file": "scph7001.bin", "hash": "1e68c231d0896b7eadcad1d7d8e76129" }
+    ],
+    "default": "pcsx rearmed",
+    "friendly": ["ps", "psx", "ps1"],
+    "libretro": { "pcsx rearmed": { "core": "pcsx_rearmed_libretro.so", "name": "PCSX ReARMed", "bios_required": 0 } }
+  },
+  "Sega Mega CD": {
+    "bios": [{ "file": "bios_CD_U.bin", "hash": "2efd74e3232ff260e371b99f84024f7f" }],
+    "default": "genesis plus gx",
+    "friendly": ["segacd", "megacd"],
+    "libretro": { "genesis plus gx": { "core": "genesis_plus_gx_libretro.so", "name": "Genesis Plus GX", "bios_required": 1 } }
+  }
+}
