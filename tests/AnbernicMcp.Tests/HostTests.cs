@@ -67,4 +67,15 @@ public class HostTests : IAsyncLifetime
 
         Assert.True(tool.ProtocolTool.Meta!["anthropic/requiresUserInteraction"]!.GetValue<bool>());
     }
+
+    [Fact]
+    public async Task Offers_exactly_the_tools_in_the_design()
+    {
+        var names = (await _client.ListToolsAsync(cancellationToken: Ct)).Select(tool => tool.Name);
+
+        Assert.Equal(
+            ["apply_change", "backup_saves", "check_game", "device_status", "list_backups", "list_files",
+             "plan_edit", "plan_install", "plan_restore", "read_file", "see_screen", "unlock"],
+            names.Order(StringComparer.Ordinal));
+    }
 }
