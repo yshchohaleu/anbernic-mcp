@@ -1,3 +1,4 @@
+using AnbernicMcp.Changes;
 using AnbernicMcp.Dashboard;
 using AnbernicMcp.Device;
 using AnbernicMcp.Files;
@@ -16,5 +17,8 @@ public static class Registration
         .AddSingleton<DeviceState>()
         .AddSingleton<CardLayout>()
         .AddSingleton<ScreenCapture>()
-        .AddSingleton<FileReader>();
+        .AddSingleton<FileReader>()
+        .AddSingleton(services => new PendingChanges(
+            services.GetRequiredService<TimeProvider>(),
+            services.GetRequiredService<DashboardClient>().EnsureUnlockedAsync));
 }

@@ -59,4 +59,12 @@ public class HostTests : IAsyncLifetime
 
         Assert.Equal(expected, settings.Url.AbsoluteUri);
     }
+
+    [Fact]
+    public async Task Apply_change_always_asks_the_user()
+    {
+        var tool = (await _client.ListToolsAsync(cancellationToken: Ct)).Single(t => t.Name == "apply_change");
+
+        Assert.True(tool.ProtocolTool.Meta!["anthropic/requiresUserInteraction"]!.GetValue<bool>());
+    }
 }

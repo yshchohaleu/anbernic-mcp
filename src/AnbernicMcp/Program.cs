@@ -16,6 +16,7 @@ builder.Services
     .AddMcpServer()
     .WithStdioServerTransport()
     .WithTools<DeviceTools>()
-    .WithTools<FileTools>();
+    .WithTools<FileTools>()
+    .WithTools<ChangeTools>();
 
 await builder.Build().RunAsync();
