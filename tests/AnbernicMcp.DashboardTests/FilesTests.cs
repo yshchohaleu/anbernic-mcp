@@ -127,6 +127,90 @@ public class FilesTests(DashboardFixture dashboard) : IAsyncLifetime
     }
 
     [Fact]
+    public async Task A_file_in_a_hidden_folder_is_read_and_removed_on_its_own()
+    {
+        const string Hidden = "/mnt/mmc/ROMS/PS/Game/.hidden/";
+        await dashboard.WriteFileAsync(Hidden + "Disc (1) #1.chd", "one"u8.ToArray());
+        await dashboard.WriteFileAsync(Hidden + "other.chd", "two"u8.ToArray());
+        var disc = DevicePath.Of("mmc", "ROMS/PS/Game/.hidden/Disc (1) #1.chd");
+
+        var copy = new MemoryStream();
+        await _client.DownloadAsync(disc, copy, Ct);
+        await _client.RemoveFileAsync(disc, Ct);
+        await _client.RemoveFileAsync(disc, Ct); // already gone counts as done
+
+        Assert.Equal("one"u8.ToArray(), copy.ToArray());
+        Assert.Null(await dashboard.ReadFileAsync(Hidden + "Disc (1) #1.chd"));
+        Assert.NotNull(await dashboard.ReadFileAsync(Hidden + "other.chd"));
+    }
+
+    [Theory]
+    [InlineData("system", "share/info/config/a.cfg")]
+    [InlineData("boot", "x")]
+    [InlineData("mmc", "")]
+    public async Task Nothing_is_removed_off_a_card(string root, string relative)
+    {
+        var error = await Assert.ThrowsAsync<AnbernicException>(
+            () => _client.RemoveFileAsync(DevicePath.Of(root, relative), Ct));
+
+        Assert.Equal(ErrorKind.Refused, error.Kind);
+    }
+
+    [Fact]
+    public async Task Only_an_empty_folder_is_removed()
+    {
+        var file = DevicePath.Of("mmc", "ROMS/PS/Game/a.bin");
+        var folder = file.Parent!;
+        await Upload(file, "a");
+
+        Assert.False(await _client.RemoveEmptyFolderAsync(folder, Ct));
+        Assert.NotNull(await _client.FindAsync(file, Ct));
+
+        await _client.RemoveFileAsync(file, Ct);
+
+        Assert.True(await _client.RemoveEmptyFolderAsync(folder, Ct));
+        Assert.Null(await _client.BrowseAsync(folder, Ct));
+        Assert.True(await _client.RemoveEmptyFolderAsync(folder, Ct));
+    }
+
+    [Theory]
+    [InlineData("ROMS")]
+    [InlineData("MUOS/save")]
+    public async Task A_main_folder_is_never_removed(string relative)
+    {
+        await dashboard.ExecAsync($"mkdir -p /mnt/mmc/{relative}");
+        var folder = DevicePath.Of("mmc", relative);
+
+        var error = await Assert.ThrowsAsync<AnbernicException>(() => _client.RemoveEmptyFolderAsync(folder, Ct));
+
+        Assert.Equal(ErrorKind.Refused, error.Kind);
+        Assert.NotNull(await _client.BrowseAsync(folder, Ct));
+    }
+
+    [Fact]
+    public async Task A_card_that_is_gone_does_not_count_as_removed()
+    {
+        // Nothing is plugged into usb, and the dashboard answers "not found" for what is on it.
+        var file = DevicePath.Of("usb", "ROMS/PS/a.bin");
+
+        await Assert.ThrowsAsync<AnbernicException>(() => _client.RemoveFileAsync(file, Ct));
+        await Assert.ThrowsAsync<AnbernicException>(() => _client.RemoveEmptyFolderAsync(file.Parent!, Ct));
+    }
+
+    [Fact]
+    public async Task Removing_without_unlock_is_NeedsUnlock()
+    {
+        var file = DevicePath.Of("mmc", "ROMS/PS/a.bin");
+        await Upload(file, "a");
+        using var locked = new DashboardClient(dashboard.BaseUrl);
+
+        var error = await Assert.ThrowsAsync<AnbernicException>(() => locked.RemoveFileAsync(file, Ct));
+
+        Assert.Equal(ErrorKind.NeedsUnlock, error.Kind);
+        Assert.NotNull(await _client.FindAsync(file, Ct));
+    }
+
+    [Fact]
     public async Task System_config_can_be_written_and_boot_cannot()
     {
         var config = DevicePath.Of("system", "share/info/config/a.cfg");

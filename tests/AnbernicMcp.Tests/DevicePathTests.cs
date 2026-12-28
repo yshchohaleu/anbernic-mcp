@@ -38,6 +38,26 @@ public class DevicePathTests
         Assert.Equal("mmc/ROMS/PS/Game%20%28Disc%201%29%20%232.chd",
             DevicePath.Of("mmc", "ROMS/PS/Game (Disc 1) #2.chd").ToUrlPath());
 
+    [Theory]
+    [InlineData("system", "share/info/config/a.cfg")]
+    [InlineData("boot", "x")]
+    [InlineData("mmc", "")]
+    [InlineData("mmc", ".x")]
+    [InlineData("mmc", "a/.b/c")]
+    public void EnsureRemovable_refuses(string root, string relative) =>
+        Assert.Equal(ErrorKind.Refused,
+            Assert.Throws<AnbernicException>(() => DevicePath.Of(root, relative).EnsureRemovable()).Kind);
+
+    [Theory]
+    [InlineData("ROMS", true)]
+    [InlineData("muos", true)]
+    [InlineData("MUOS/save", true)]
+    [InlineData("Muos/Bios", true)]
+    [InlineData("ROMS/PS", false)]
+    [InlineData("MUOS/save/file", false)]
+    public void IsMainFolder_is_the_top_of_a_card_and_inside_MUOS(string relative, bool main) =>
+        Assert.Equal(main, DevicePath.Of("mmc", relative).IsMainFolder);
+
     [Fact]
     public void Parts_of_a_path()
     {

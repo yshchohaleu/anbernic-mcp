@@ -40,6 +40,32 @@ public sealed record DevicePath
 
     public DevicePath Combine(string child) => Of(Root, Relative.Length == 0 ? child : $"{Relative}/{child}");
 
+    /// <summary>A folder at the top of a card, or directly inside MUOS. These are never removed.</summary>
+    public bool IsMainFolder
+    {
+        get
+        {
+            var segments = Relative.Split('/');
+            return IsCard && Relative.Length > 0 &&
+                   (segments.Length == 1 ||
+                    (segments.Length == 2 && segments[0].Equals("MUOS", StringComparison.OrdinalIgnoreCase)));
+        }
+    }
+
+    /// <summary>Throws unless a person may name this path to be removed.</summary>
+    public void EnsureRemovable()
+    {
+        var reason =
+            !IsCard ? "only what is on a card is removed" :
+            Relative.Length == 0 ? "a whole storage is never removed" :
+            Relative.Split('/').Any(s => s.StartsWith('.'))
+                ? "names starting with a dot cannot be named; they go with the folder that holds them"
+                : null;
+
+        if (reason is not null)
+            throw new AnbernicException(ErrorKind.Refused, $"Refusing to remove {this}: {reason}.");
+    }
+
     /// <summary>Throws unless the server is allowed to create or change this path.</summary>
     public void EnsureWritable()
     {

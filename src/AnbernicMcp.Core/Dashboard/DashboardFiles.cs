@@ -108,24 +108,75 @@ public sealed partial class DashboardClient
         await SendWithinAsync(request, MoveTimeout, ct);
     }
 
-    /// <summary>The only removal there is: the server's own staging folder and what is in it.</summary>
+    /// <summary>Removes the server's own staging folder and what is in it, without asking.</summary>
     public async Task RemoveStagingAsync(DevicePath folder, CancellationToken ct)
     {
         if (!folder.IsCard ||
             !(folder.Relative == Staging || folder.Relative.StartsWith(Staging + "/", StringComparison.Ordinal)))
             throw new AnbernicException(ErrorKind.Refused,
-                $"Refusing to delete {folder}: only the server's own staging folder is ever removed.");
+                $"Refusing to delete {folder}: only the server's own staging folder is removed this way.");
         folder.EnsureWritable();
 
-        using var request = new HttpRequestMessage(HttpMethod.Delete, Url("remove", folder));
+        await DeleteAsync(folder, ct);
+    }
+
+    /// <summary>
+    /// Removes one file of an approved removal. Hidden names are allowed: they go with a folder that was named.
+    /// </summary>
+    public Task RemoveFileAsync(DevicePath file, CancellationToken ct)
+    {
+        EnsureOnCard(file);
+        return DeleteAsync(file, ct);
+    }
+
+    /// <summary>
+    /// Removes a folder only once it is empty, because the dashboard would take everything in it with it.
+    /// False when it still holds something.
+    /// </summary>
+    public async Task<bool> RemoveEmptyFolderAsync(DevicePath folder, CancellationToken ct)
+    {
+        EnsureOnCard(folder);
+        if (folder.IsMainFolder)
+            throw new AnbernicException(ErrorKind.Refused,
+                $"Refusing to remove {folder}: it is one of the card's main folders.");
+
+        if (await BrowseAsync(folder, ct) is not { } listing)
+        {
+            await EnsureCardThereAsync(folder.Root, ct);
+            return true;
+        }
+
+        if (listing.Items.Count > 0) return false;
+
+        await DeleteAsync(folder, ct);
+        return true;
+    }
+
+    private static void EnsureOnCard(DevicePath path)
+    {
+        if (!path.IsCard || path.Relative.Length == 0)
+            throw new AnbernicException(ErrorKind.Refused,
+                $"Refusing to remove {path}: only what is on a card is removed.");
+    }
+
+    private async Task DeleteAsync(DevicePath path, CancellationToken ct)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Delete, Url("remove", path));
         try
         {
             await SendWithinAsync(request, MoveTimeout, ct);
         }
         catch (AnbernicException e) when (e.HttpStatus == 404)
         {
-            // Nothing was left over.
+            await EnsureCardThereAsync(path.Root, ct);
         }
+    }
+
+    /// <summary>"Not found" means gone only while the card itself is still there.</summary>
+    private async Task EnsureCardThereAsync(string card, CancellationToken ct)
+    {
+        if (await BrowseAsync(DevicePath.Of(card), ct) is null)
+            throw new AnbernicException(ErrorKind.NotFound, $"The storage {card} is not available on the handheld.");
     }
 
     private static string Url(string action, DevicePath path)
