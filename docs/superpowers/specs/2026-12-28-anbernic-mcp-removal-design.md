@@ -73,11 +73,11 @@ Cancelling during the copy removes nothing and leaves no copy. Once deleting sta
 
 Against the real dashboard in Docker: each refusal, in mixed letter case; a folder with a hidden folder inside, copied and removed; a file added between plan and apply; a dropped connection while copying and while deleting; both approval lines.
 
-**Check first:** that the dashboard deletes files inside a hidden folder one by one. Its source suggests it does, but this has not been tried. If it does not, such a folder is deleted whole, straight after a fresh listing that matches the plan.
+**Checked:** the dashboard does read and delete a file inside a hidden folder, so such folders need no special handling.
 
 ## Before real use
 
-The handheld check "the permission prompt shows the summary line" is still "Not run". Removal is not used on the real handheld until it passes, because that line is the main safeguard. Then try it on the dummy two-disc install.
+The handheld check "the permission prompt shows the summary line" passed on 2026-12-28 (see [the handheld notes](../notes/stage1-handheld.md)). That line is the main safeguard. Removal itself has not been tried there: try it first on the dummy two-disc install.
 
 ## Calls made for you, please check
 
