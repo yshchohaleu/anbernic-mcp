@@ -1,5 +1,6 @@
 using AnbernicMcp.Dashboard;
 using AnbernicMcp.Device;
+using AnbernicMcp.Files;
 using AnbernicMcp.Screen;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -14,5 +15,6 @@ public static class Registration
         .AddSingleton(_ => new DashboardClient(settings.Url))
         .AddSingleton<DeviceState>()
         .AddSingleton<CardLayout>()
-        .AddSingleton<ScreenCapture>();
+        .AddSingleton<ScreenCapture>()
+        .AddSingleton<FileReader>();
 }

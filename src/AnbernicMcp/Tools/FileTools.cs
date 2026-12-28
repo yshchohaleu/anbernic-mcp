@@ -1,12 +1,13 @@
 using System.ComponentModel;
 using AnbernicMcp.Dashboard;
 using AnbernicMcp.Device;
+using AnbernicMcp.Files;
 using ModelContextProtocol.Server;
 
 namespace AnbernicMcp.Tools;
 
 [McpServerToolType]
-internal sealed class FileTools(DashboardClient client)
+internal sealed class FileTools(DashboardClient client, FileReader reader)
 {
     private const int MaxItems = 500;
 
@@ -41,5 +42,22 @@ internal sealed class FileTools(DashboardClient client)
                 Modified = item.Modified.ToString("yyyy-MM-dd HH:mm'Z'"),
             }),
         });
+    });
+
+    [McpServerTool(Name = "read_file", ReadOnly = true)]
+    [Description("Reads a text file or the end of a log from the handheld, at most 100 KB. Passwords and " +
+                 "tokens are shown as ********. Give tail_lines to read the last lines of a log.")]
+    public Task<string> ReadFile(
+        [Description("mmc (SD1), sdcard (SD2), usb, system or boot.")] string root,
+        [Description("The file below the root.")] string path,
+        [Description("Return only this many lines from the end.")] int? tail_lines = null,
+        CancellationToken cancellationToken = default) => ToolRunner.RunAsync(async () =>
+    {
+        var file = DevicePath.Of(root, path);
+        var content = await reader.ReadAsync(file, tail_lines, cancellationToken);
+        var note = content.Truncated
+            ? $", only the {(tail_lines is null ? "first" : "last")} 100 KB were read"
+            : "";
+        return $"{file} ({content.TotalBytes} bytes{note})\n\n{content.Text}";
     });
 }
