@@ -1,5 +1,6 @@
 using AnbernicMcp.Dashboard;
 using AnbernicMcp.Device;
+using AnbernicMcp.Screen;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace AnbernicMcp;
@@ -12,5 +13,6 @@ public static class Registration
         .AddSingleton(TimeProvider.System)
         .AddSingleton(_ => new DashboardClient(settings.Url))
         .AddSingleton<DeviceState>()
-        .AddSingleton<CardLayout>();
+        .AddSingleton<CardLayout>()
+        .AddSingleton<ScreenCapture>();
 }

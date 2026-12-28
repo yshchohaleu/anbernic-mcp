@@ -77,9 +77,25 @@ public sealed partial class DashboardClient : IDisposable
         return await response.Content.ReadAsStringAsync(token);
     }, ct);
 
-    internal async Task<T> GetJsonAsync<T>(string relativeUrl, CancellationToken ct)
+    internal Task<T> PostForJsonAsync<T>(string relativeUrl, CancellationToken ct) => ShortAsync(async token =>
     {
-        var text = await GetStringAsync(relativeUrl, ct);
+        using var request = new HttpRequestMessage(HttpMethod.Post, relativeUrl) { Content = new ByteArrayContent([]) };
+        using var response = await SendAsync(request, HttpCompletionOption.ResponseContentRead, token);
+        return Parse<T>(await response.Content.ReadAsStringAsync(token), relativeUrl);
+    }, ct);
+
+    internal Task<byte[]> GetBytesAsync(string relativeUrl, CancellationToken ct) => ShortAsync(async token =>
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Get, relativeUrl);
+        using var response = await SendAsync(request, HttpCompletionOption.ResponseContentRead, token);
+        return await response.Content.ReadAsByteArrayAsync(token);
+    }, ct);
+
+    internal async Task<T> GetJsonAsync<T>(string relativeUrl, CancellationToken ct) =>
+        Parse<T>(await GetStringAsync(relativeUrl, ct), relativeUrl);
+
+    private static T Parse<T>(string text, string relativeUrl)
+    {
         try
         {
             return JsonSerializer.Deserialize<T>(text, Json)

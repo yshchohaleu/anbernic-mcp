@@ -2,12 +2,14 @@ using System.ComponentModel;
 using System.Text.Json;
 using AnbernicMcp.Dashboard;
 using AnbernicMcp.Device;
+using AnbernicMcp.Screen;
+using ModelContextProtocol.Protocol;
 using ModelContextProtocol.Server;
 
 namespace AnbernicMcp.Tools;
 
 [McpServerToolType]
-internal sealed class DeviceTools(DashboardClient client, DeviceState state, CardLayout layout)
+internal sealed class DeviceTools(DashboardClient client, DeviceState state, CardLayout layout, ScreenCapture screen)
 {
     [McpServerTool(Name = "device_status", ReadOnly = true)]
     [Description("The handheld's battery, storage, temperature, memory, versions, what is running now, " +
@@ -59,4 +61,10 @@ internal sealed class DeviceTools(DashboardClient client, DeviceState state, Car
         await client.UnlockAsync(code, cancellationToken);
         return "Unlocked. The session ends after 30 minutes unused or when the dashboard restarts.";
     });
+
+    [McpServerTool(Name = "see_screen", ReadOnly = true)]
+    [Description("A screenshot of the handheld. Needs unlock. Use it to see what the person sees, such as an " +
+                 "error message or whether a game appears in a menu.")]
+    public Task<ImageContentBlock> SeeScreen(CancellationToken cancellationToken) => ToolRunner.RunAsync(async () =>
+        ImageContentBlock.FromBytes(await screen.CaptureAsync(cancellationToken), "image/png"));
 }
