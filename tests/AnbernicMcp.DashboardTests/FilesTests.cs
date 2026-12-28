@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using System.Text;
+using AnbernicMcp.Changes;
 using AnbernicMcp.Dashboard;
 using AnbernicMcp.Device;
 
@@ -40,6 +41,37 @@ public class FilesTests(DashboardFixture dashboard) : IAsyncLifetime
         Assert.Equal(bytes, copy.ToArray());
         Assert.Equal(bytes[^1000..], await _client.ReadTailAsync(path, 1000, Ct));
         Assert.Equal(bytes[..1000], await _client.ReadStartAsync(path, 1000, Ct));
+    }
+
+    /// <summary>Takes each report as it comes; System.Progress may deliver them later.</summary>
+    private sealed class Reports(List<long> received) : IProgress<long>
+    {
+        public void Report(long value) => received.Add(value);
+    }
+
+    [Fact]
+    public async Task A_kept_copy_goes_where_it_is_told_and_says_how_far_it_is()
+    {
+        var file = DevicePath.Of("mmc", "ROMS/PS/a.bin");
+        var bytes = RandomNumberGenerator.GetBytes(300_000);
+        await _client.UploadAsync(file, new MemoryStream(bytes), bytes.Length, null, Ct);
+        var folder = Directory.CreateTempSubdirectory("anbernic-keep").FullName;
+        try
+        {
+            var target = Path.Combine(folder, "deep", "a (2).bin");
+            var received = new List<long>();
+
+            await new BackupStore(folder, _client, TimeProvider.System)
+                .KeepAsAsync(file, target, Ct, new Reports(received));
+
+            Assert.Equal(bytes, await File.ReadAllBytesAsync(target, Ct));
+            Assert.Equal(bytes.Length, received[^1]);
+            Assert.Equal(received.Order(), received);
+        }
+        finally
+        {
+            Directory.Delete(folder, recursive: true);
+        }
     }
 
     [Fact]

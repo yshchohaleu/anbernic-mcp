@@ -4,8 +4,11 @@ using AnbernicMcp.Device;
 namespace AnbernicMcp.Changes;
 
 /// <summary>Copies of device files, kept on the PC.</summary>
-public sealed class BackupStore(string backupDir, DashboardClient client, TimeProvider time)
+public sealed class BackupStore(
+    string backupDir, DashboardClient client, TimeProvider time, Func<long?>? freeBytes = null)
 {
+    private const string Partial = ".partial";
+
     private static readonly string[] ReservedNames =
     [
         "CON", "PRN", "AUX", "NUL",
@@ -16,26 +19,76 @@ public sealed class BackupStore(string backupDir, DashboardClient client, TimePr
     public string BackupDir => backupDir;
 
     /// <summary>A new folder for the files that one change is about to replace.</summary>
-    public string NewReplacedFolder()
+    public string NewReplacedFolder() => NewFolder("replaced");
+
+    /// <summary>A new folder for the files that one removal is about to take off the handheld.</summary>
+    public string NewRemovedFolder() => NewFolder("removed");
+
+    private string NewFolder(string kind)
     {
         var stamp = time.GetLocalNow().ToString("yyyyMMdd-HHmmss");
-        var folder = Path.Combine(backupDir, "replaced", stamp);
+        var folder = Path.Combine(backupDir, kind, stamp);
         for (var number = 2; Directory.Exists(folder); number++)
-            folder = Path.Combine(backupDir, "replaced", $"{stamp}-{number}");
+            folder = Path.Combine(backupDir, kind, $"{stamp}-{number}");
         Directory.CreateDirectory(folder);
         return folder;
     }
 
-    /// <summary>Copies a device file to <c>folder/root/path</c> on the PC.</summary>
-    public async Task KeepAsync(DevicePath file, string folder, CancellationToken ct)
+    /// <summary>Room for copies, or null when the PC cannot say, as for a network share.</summary>
+    public long? FreeBytes() => freeBytes is null ? DriveFreeBytes() : freeBytes();
+
+    private long? DriveFreeBytes()
     {
-        var target = PathIn(folder, file);
+        try
+        {
+            return new DriveInfo(Path.GetPathRoot(Path.GetFullPath(backupDir))!).AvailableFreeSpace;
+        }
+        catch (Exception e) when (e is ArgumentException or IOException or UnauthorizedAccessException)
+        {
+            // A copy that does not fit fails by itself.
+            return null;
+        }
+    }
+
+    /// <summary>Copies a device file to <c>folder/root/path</c> on the PC.</summary>
+    public Task KeepAsync(DevicePath file, string folder, CancellationToken ct) =>
+        KeepAsAsync(file, PathIn(folder, file), ct);
+
+    /// <summary>Copies a device file to a chosen file on the PC, saying how many bytes have arrived.</summary>
+    public async Task KeepAsAsync(
+        DevicePath file, string target, CancellationToken ct, IProgress<long>? received = null)
+    {
         Directory.CreateDirectory(Path.GetDirectoryName(target)!);
 
-        var partial = target + ".partial";
+        var partial = target + Partial;
         await using (var copy = File.Create(partial))
-            await client.DownloadAsync(file, copy, ct);
+            await client.DownloadAsync(file, copy, ct, received);
         File.Move(partial, target, overwrite: true);
+    }
+
+    /// <summary>
+    /// A file below a folder on the PC for each device file, in order, no two the same. Names that differ on the
+    /// handheld can be one name to Windows.
+    /// </summary>
+    public static IReadOnlyList<string> PathsIn(string folder, IReadOnlyList<DevicePath> files)
+    {
+        var taken = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var targets = new List<string>(files.Count);
+        foreach (var file in files)
+        {
+            var wanted = PathIn(folder, file);
+            var target = wanted;
+            // A copy is written as <target>.partial first, so that name has to be free as well.
+            for (var number = 2; taken.Contains(target) || taken.Contains(target + Partial); number++)
+                target = Path.Combine(Path.GetDirectoryName(wanted)!,
+                    $"{Path.GetFileNameWithoutExtension(wanted)} ({number}){Path.GetExtension(wanted)}");
+
+            taken.Add(target);
+            taken.Add(target + Partial);
+            targets.Add(target);
+        }
+
+        return targets;
     }
 
     /// <summary>Where the copy of a device file is kept below a folder on the PC.</summary>

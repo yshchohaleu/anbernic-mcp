@@ -51,8 +51,10 @@ public sealed partial class DashboardClient
                 : null);
     }
 
-    public Task DownloadAsync(DevicePath file, Stream destination, CancellationToken ct) =>
-        ReceiveAsync(file, range: null, destination, ct);
+    /// <summary>Downloads a whole file, reporting the bytes received so far.</summary>
+    public Task DownloadAsync(
+        DevicePath file, Stream destination, CancellationToken ct, IProgress<long>? received = null) =>
+        ReceiveAsync(file, range: null, destination, ct, received);
 
     /// <summary>The SHA-256 of a file on the handheld, read without holding the file in memory.</summary>
     public async Task<byte[]> Sha256Async(DevicePath file, CancellationToken ct)
@@ -220,7 +222,9 @@ public sealed partial class DashboardClient
         return buffer.ToArray();
     }
 
-    private async Task ReceiveAsync(DevicePath file, RangeHeaderValue? range, Stream destination, CancellationToken ct)
+    private async Task ReceiveAsync(
+        DevicePath file, RangeHeaderValue? range, Stream destination, CancellationToken ct,
+        IProgress<long>? received = null)
     {
         using var stall = new StallTimer(ct);
         using var request = new HttpRequestMessage(HttpMethod.Get, Url("download", file));
@@ -249,6 +253,7 @@ public sealed partial class DashboardClient
                 await destination.WriteAsync(buffer.AsMemory(0, read), ct);
                 total += read;
                 stall.Reset();
+                received?.Report(total);
             }
 
             if (response.Content.Headers.ContentLength is { } expected && total != expected)
