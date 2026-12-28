@@ -7,7 +7,7 @@ using ModelContextProtocol.Server;
 namespace AnbernicMcp.Tools;
 
 [McpServerToolType]
-internal sealed class FileTools(DashboardClient client, FileReader reader)
+internal sealed class FileTools(DashboardClient client, FileReader reader, EditPlanner editor)
 {
     private const int MaxItems = 500;
 
@@ -60,4 +60,15 @@ internal sealed class FileTools(DashboardClient client, FileReader reader)
             : "";
         return $"{file} ({content.TotalBytes} bytes{note})\n\n{content.Text}";
     });
+
+    [McpServerTool(Name = "plan_edit", ReadOnly = true)]
+    [Description("Prepares a change to a text file and shows the diff. Nothing is written until apply_change. " +
+                 "Each find must match exactly once. An empty find on a file that does not exist creates it, " +
+                 "for example a per-game override. Passwords and tokens cannot be changed.")]
+    public Task<string> PlanEdit(
+        [Description("mmc (SD1), sdcard (SD2), usb or system.")] string root,
+        [Description("The file below the root.")] string path,
+        [Description("Exact text to find and what to put there, applied in order.")] Replacement[] replacements,
+        CancellationToken cancellationToken) => ToolRunner.RunAsync(async () =>
+            ToolRunner.Planned(await editor.PlanAsync(DevicePath.Of(root, path), replacements, cancellationToken)));
 }

@@ -20,5 +20,11 @@ public static class Registration
         .AddSingleton<FileReader>()
         .AddSingleton(services => new PendingChanges(
             services.GetRequiredService<TimeProvider>(),
-            services.GetRequiredService<DashboardClient>().EnsureUnlockedAsync));
+            services.GetRequiredService<DashboardClient>().EnsureUnlockedAsync))
+        .AddSingleton(services => new BackupStore(
+            settings.BackupDir,
+            services.GetRequiredService<DashboardClient>(),
+            services.GetRequiredService<TimeProvider>()))
+        .AddSingleton<DeviceWriter>()
+        .AddSingleton<EditPlanner>();
 }

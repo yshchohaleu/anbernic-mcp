@@ -1,5 +1,6 @@
 using System.Text.Encodings.Web;
 using System.Text.Json;
+using AnbernicMcp.Changes;
 using ModelContextProtocol;
 
 namespace AnbernicMcp;
@@ -27,4 +28,15 @@ internal static class ToolRunner
     }
 
     public static string ToJson(object value) => JsonSerializer.Serialize(value, Json);
+
+    /// <summary>What a plan_ tool answers: the change to show the person, and how to make it.</summary>
+    public static string Planned(PlannedChange change) => ToJson(new
+    {
+        ChangeId = change.Id,
+        change.Summary,
+        change.Details,
+        change.ExpiresAt,
+        Next = "Nothing has changed yet. Show the person these details, then call apply_change with this " +
+               "change_id and summary.",
+    });
 }
