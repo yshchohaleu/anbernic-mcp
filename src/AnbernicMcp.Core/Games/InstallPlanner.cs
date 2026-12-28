@@ -316,7 +316,7 @@ public sealed class InstallPlanner(
             if (needed > free) free += await writer.LeftoverBytesAsync(card.Key, ct);
             if (needed > free)
                 throw new AnbernicException(ErrorKind.NoSpace,
-                    $"{card.Key} has {Size(free)} free and {Size(needed)} is needed.");
+                    $"{card.Key} has {ByteSize.Format(free)} free and {ByteSize.Format(needed)} is needed.");
         }
     }
 
@@ -348,8 +348,8 @@ public sealed class InstallPlanner(
             CopyAction.Skip when file.Unchecked =>
                 $"skip {file.Destination} (already there: same size, contents not compared)",
             CopyAction.Skip => $"skip {file.Destination} (already there)",
-            CopyAction.Replace => $"replace {file.Destination} ({Size(file.There!.Bytes)} with {Size(file.Bytes)})",
-            _ => $"copy {file.Destination} ({Size(file.Bytes)})",
+            CopyAction.Replace => $"replace {file.Destination} ({ByteSize.Format(file.There!.Bytes)} with {ByteSize.Format(file.Bytes)})",
+            _ => $"copy {file.Destination} ({ByteSize.Format(file.Bytes)})",
         }).ToList();
 
         lines.AddRange(wanted.Select(file => file.Warning).OfType<string>());
@@ -377,7 +377,7 @@ public sealed class InstallPlanner(
         var replaced = copied.Count(file => file.Action == CopyAction.Replace);
 
         var rest = games.Count > 0
-            ? $": {Count(games.Count, "file")} ({Size(games.Sum(file => file.Bytes))}) to {folder}"
+            ? $": {Count(games.Count, "file")} ({ByteSize.Format(games.Sum(file => file.Bytes))}) to {folder}"
             : $": nothing new in {folder}";
         if (bios > 0) rest += $", adds {Count(bios, "BIOS file")}";
         rest += replaced == 0 ? ", replaces nothing" : $", replaces {Count(replaced, "file")}";
@@ -389,14 +389,6 @@ public sealed class InstallPlanner(
     }
 
     private static string Count(int count, string thing) => $"{count} {thing}{(count == 1 ? "" : "s")}";
-
-    private static string Size(long bytes) => bytes switch
-    {
-        >= 1024 * 1024 * 1024 => FormattableString.Invariant($"{bytes / (1024d * 1024 * 1024):0.0} GB"),
-        >= 1024 * 1024 => FormattableString.Invariant($"{bytes / (1024d * 1024):0.#} MB"),
-        >= 1024 => FormattableString.Invariant($"{bytes / 1024d:0.#} KB"),
-        _ => $"{bytes} B",
-    };
 
     /// <summary>Refuses what the card's file system cannot hold, or would hide.</summary>
     private static void CheckName(string name, string what)

@@ -1,0 +1,199 @@
+using System.Text;
+using AnbernicMcp.Changes;
+using AnbernicMcp.Dashboard;
+using AnbernicMcp.Device;
+using AnbernicMcp.Removal;
+
+namespace AnbernicMcp.DashboardTests;
+
+[Collection("dashboard")]
+public class RemovalTests(DashboardFixture dashboard) : IAsyncLifetime
+{
+    private const string Game = "ROMS/PS/Game";
+    private const string Playlist = Game + "/Game.m3u";
+    private const string Disc1 = Game + "/.hidden/Disc 1.chd";
+    private const string Disc2 = Game + "/.hidden/Disc 2.chd";
+
+    private static CancellationToken Ct => TestContext.Current.CancellationToken;
+
+    private readonly string _pc = Directory.CreateTempSubdirectory("anbernic-removal").FullName;
+    private DashboardClient _client = null!;
+    private PendingChanges _changes = null!;
+    private RemovalPlanner _planner = null!;
+
+    public async ValueTask InitializeAsync()
+    {
+        await dashboard.ResetCardsAsync();
+        _client = await dashboard.UnlockedClientAsync();
+        (_planner, _changes) = Build(_client);
+
+        await Card(Playlist, "12345");
+        await Card(Disc1, "disc1");
+        await Card(Disc2, "disc2");
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        await dashboard.ResetCardsAsync();
+        Directory.Delete(_pc, recursive: true);
+    }
+
+    private (RemovalPlanner, PendingChanges) Build(DashboardClient client, Func<long?>? freeBytes = null)
+    {
+        var store = new BackupStore(_pc, client, TimeProvider.System, freeBytes);
+        var changes = new PendingChanges(TimeProvider.System, client.EnsureUnlockedAsync);
+        return (new RemovalPlanner(client, new DeviceState(client, TimeProvider.System), store, changes), changes);
+    }
+
+    private Task Card(string path, string text) =>
+        dashboard.WriteFileAsync("/mnt/mmc/" + path, Encoding.UTF8.GetBytes(text));
+
+    private async Task<string?> OnCard(string path) =>
+        await dashboard.ReadFileAsync("/mnt/mmc/" + path) is { } bytes ? Encoding.UTF8.GetString(bytes) : null;
+
+    private Task<PlannedChange> Plan(params string[] paths) => _planner.PlanAsync("mmc", paths, keepCopy: true, Ct);
+
+    private Task<PlannedChange> PlanWithoutCopy(params string[] paths) =>
+        _planner.PlanAsync("mmc", paths, keepCopy: false, Ct);
+
+    private Task<string> Apply(PlannedChange change) => _changes.ApplyAsync(change.Id, change.Summary, null, Ct);
+
+    private static async Task<ErrorKind> Failure(Func<Task> work) =>
+        (await Assert.ThrowsAsync<AnbernicException>(work)).Kind;
+
+    [Fact]
+    public async Task Lists_hidden_files_and_says_a_copy_is_kept()
+    {
+        var change = await Plan(Game);
+
+        Assert.Equal("Remove 3 files (15 B) from mmc, keeping a copy on this PC: ROMS/PS/Game", change.Summary);
+        Assert.Contains("folder mmc/ROMS/PS/Game (removed once empty)", change.Details);
+        Assert.Contains("remove mmc/ROMS/PS/Game/.hidden/Disc 1.chd (5 B)", change.Details);
+        Assert.Equal($"copies go under {Path.Combine(_pc, "removed")}", change.Details[^1]);
+        Assert.Equal("12345", await OnCard(Playlist));
+    }
+
+    [Fact]
+    public async Task No_copy_is_said_before_any_name()
+    {
+        var name = "ROMS/PS/" + new string('x', 240);
+        await Card(name, "12345");
+
+        var change = await PlanWithoutCopy(name);
+
+        Assert.StartsWith("Remove 1 file (5 B) from mmc, NO COPY KEPT: ", change.Summary);
+        Assert.True(change.Summary.Length <= 200);
+        Assert.Equal("No copy is kept. This cannot be undone.", change.Details[^1]);
+    }
+
+    [Theory]
+    [InlineData("ROMS")]
+    [InlineData("roms")]
+    [InlineData("muos")]
+    [InlineData("MUOS/save")]
+    [InlineData("Muos/BIOS")]
+    [InlineData("ROMS/PS/Game/.hidden")]
+    [InlineData("")]
+    public async Task Is_refused(string path)
+    {
+        await dashboard.ExecAsync("mkdir -p /mnt/mmc/MUOS/save /mnt/mmc/MUOS/bios");
+
+        Assert.Equal(ErrorKind.Refused, await Failure(() => Plan(path)));
+    }
+
+    [Theory]
+    [InlineData("system")]
+    [InlineData("boot")]
+    public async Task Only_cards(string root) =>
+        Assert.Equal(ErrorKind.Refused, await Failure(() => _planner.PlanAsync(root, ["a"], true, Ct)));
+
+    [Fact]
+    public async Task A_missing_path_stops_the_plan() =>
+        Assert.Equal(ErrorKind.NotFound, await Failure(() => Plan(Game, "ROMS/PS/Nope")));
+
+    [Fact]
+    public async Task Naming_nothing_is_said() => Assert.Equal(ErrorKind.Invalid, await Failure(() => Plan()));
+
+    [Fact]
+    public async Task A_folder_may_end_with_a_slash_and_nothing_counts_twice()
+    {
+        var change = await Plan("roms/ps/game/", Game, Playlist);
+
+        Assert.StartsWith("Remove 3 files (15 B) ", change.Summary);
+        Assert.Equal(3, change.Details.Count(line => line.StartsWith("remove ")));
+        Assert.Single(change.Details, line => line.StartsWith("folder "));
+    }
+
+    [Fact]
+    public async Task An_exact_name_wins_over_one_that_differs_only_in_case()
+    {
+        await Card("ROMS/PS/a.bin", "1");
+        await Card("ROMS/PS/A.bin", "22");
+
+        var change = await Plan("ROMS/PS/A.bin");
+
+        Assert.Contains("remove mmc/ROMS/PS/A.bin (2 B)", change.Details);
+    }
+
+    [Fact]
+    public async Task A_link_is_listed_and_never_followed()
+    {
+        await Card("ROMS/Other/keep.bin", "keep");
+        await dashboard.ExecAsync($"ln -s /mnt/mmc/ROMS/Other /mnt/mmc/{Game}/link");
+
+        var change = await Plan(Game);
+
+        Assert.Contains("remove mmc/ROMS/PS/Game/link (a link; not copied)", change.Details);
+        Assert.DoesNotContain(change.Details, line => line.Contains("keep.bin"));
+        Assert.Equal(ErrorKind.Refused, await Failure(() => Plan(Game + "/link/keep.bin")));
+    }
+
+    [Fact]
+    public async Task Past_500_files_the_rest_are_totalled()
+    {
+        await dashboard.ExecAsync(
+            "mkdir -p /mnt/mmc/ROMS/PS/Big && cd /mnt/mmc/ROMS/PS/Big && for i in $(seq 1 600); do echo x > $i.bin; done");
+
+        var change = await Plan("ROMS/PS/Big");
+
+        Assert.Equal(500, change.Details.Count(line => line.StartsWith("remove ")));
+        Assert.Contains("and 100 more files (200 B) in mmc/ROMS/PS/Big", change.Details);
+    }
+
+    [Fact]
+    public async Task No_room_on_the_PC_stops_a_plan_that_copies()
+    {
+        var (planner, _) = Build(_client, freeBytes: () => 1);
+
+        Assert.Equal(ErrorKind.NoSpace, await Failure(() => planner.PlanAsync("mmc", [Game], true, Ct)));
+        await planner.PlanAsync("mmc", [Game], false, Ct);
+    }
+
+    [Theory]
+    [InlineData("echo new > '/mnt/mmc/ROMS/PS/Game/new.sav'")]
+    [InlineData("rm '/mnt/mmc/ROMS/PS/Game/Game.m3u'")]
+    [InlineData("echo longer > '/mnt/mmc/ROMS/PS/Game/Game.m3u'")]
+    [InlineData("rm -r '/mnt/mmc/ROMS/PS/Game'")]
+    public async Task A_change_on_the_card_since_the_plan_is_noticed(string meanwhile)
+    {
+        var change = await Plan(Game);
+        await dashboard.ExecAsync(meanwhile);
+
+        var error = await Assert.ThrowsAsync<AnbernicException>(() => Apply(change));
+
+        Assert.Equal(ErrorKind.Refused, error.Kind);
+        Assert.Contains("has changed since the removal was planned", error.Message);
+    }
+
+    [Fact]
+    public async Task Not_applied_while_a_game_runs()
+    {
+        var change = await Plan(Game);
+        await dashboard.SetRunningAsync("retroarch", "Crash");
+
+        var error = await Assert.ThrowsAsync<AnbernicException>(() => Apply(change));
+
+        Assert.Contains("Crash", error.Message);
+        Assert.Equal("12345", await OnCard(Playlist));
+    }
+}
