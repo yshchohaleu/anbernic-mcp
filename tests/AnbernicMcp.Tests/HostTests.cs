@@ -1,0 +1,62 @@
+using ModelContextProtocol.Client;
+using ModelContextProtocol.Protocol;
+
+namespace AnbernicMcp.Tests;
+
+public class HostTests : IAsyncLifetime
+{
+    private static CancellationToken Ct => TestContext.Current.CancellationToken;
+
+    private McpClient _client = null!;
+
+    public async ValueTask InitializeAsync() => _client = await McpClient.CreateAsync(
+        new StdioClientTransport(new StdioClientTransportOptions
+        {
+            Command = "dotnet",
+            Arguments = [Path.Combine(AppContext.BaseDirectory, "AnbernicMcp.dll")],
+            // Nothing listens on port 1: every call to the handheld fails the same way.
+            EnvironmentVariables = new Dictionary<string, string?> { ["ANBERNIC_URL"] = "http://127.0.0.1:1" },
+        }), cancellationToken: Ct);
+
+    public async ValueTask DisposeAsync() => await _client.DisposeAsync();
+
+    [Fact]
+    public async Task Lists_the_first_three_tools()
+    {
+        var names = (await _client.ListToolsAsync(cancellationToken: Ct)).Select(tool => tool.Name).ToList();
+
+        Assert.Contains("device_status", names);
+        Assert.Contains("unlock", names);
+        Assert.Contains("list_files", names);
+    }
+
+    [Fact]
+    public async Task Unreachable_handheld_is_a_readable_error()
+    {
+        var result = await _client.CallToolAsync("device_status", cancellationToken: Ct);
+
+        Assert.True(result.IsError);
+        Assert.Contains("ANBERNIC_URL", ((TextContentBlock)result.Content[0]).Text);
+    }
+
+    [Fact]
+    public void Settings_have_the_documented_defaults()
+    {
+        var settings = Settings.FromEnvironment(_ => null);
+
+        Assert.Equal(new Uri("http://muos.local"), settings.Url);
+        Assert.Equal(
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "AnbernicBackups"),
+            settings.BackupDir);
+    }
+
+    [Theory]
+    [InlineData("192.168.1.5", "http://192.168.1.5/")]
+    [InlineData("http://handheld.lan:8080", "http://handheld.lan:8080/")]
+    public void The_address_may_be_given_without_http(string given, string expected)
+    {
+        var settings = Settings.FromEnvironment(name => name == "ANBERNIC_URL" ? given : null);
+
+        Assert.Equal(expected, settings.Url.AbsoluteUri);
+    }
+}
