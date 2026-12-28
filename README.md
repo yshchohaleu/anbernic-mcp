@@ -1,11 +1,11 @@
 # Anbernic MCP
 
 An MCP server for a Windows PC that lets Claude work with an Anbernic handheld running MustardOS 2606.0
-"Andromeda", over its Web Dashboard. Claude can look at the handheld, install and fix games and back up saves.
+"Andromeda", over its Web Dashboard. Claude can look at the handheld, install, fix and remove games and back up saves.
 
 Nothing on the handheld changes until you approve it: the `plan_` tools only show what would happen, and the one
-tool that writes, `apply_change`, asks you every time with a one-line summary. Replaced files are copied to the PC
-first. The server deletes nothing on the handheld except its own staging folder.
+tool that changes it, `apply_change`, asks you every time with a one-line summary. Replaced files are copied to the
+PC first, and so are removed files unless you ask to skip that; the summary then says **NO COPY KEPT**.
 
 ## On the handheld
 
@@ -53,6 +53,7 @@ handheld, Claude asks for the code under **Web Dashboard Code** and then shows t
 | `list_files`, `read_file` | Look at folders, text files and logs (passwords are hidden) |
 | `check_game` | System, BIOS and PortMaster information for a game |
 | `plan_install`, `plan_edit`, `plan_restore` | Prepare a change and show it |
+| `plan_remove` | Prepare removing files or folders from a card, and show every one |
 | `backup_saves`, `list_backups` | Copy saves to the PC |
 | `apply_change` | Carry out a planned change |
 
@@ -62,13 +63,16 @@ Under `ANBERNIC_BACKUP_DIR`:
 
 - `saves\<date_time>\` holds each save backup with a `manifest.json` of sizes, dates and hashes.
 - `replaced\<date-time>\` holds every file that a change overwrote.
+- `removed\<date-time>\` holds every file that a removal took off a card, if a copy was kept.
 
 Nothing there is pruned. Ports that keep saves inside their own folder are not covered.
 
 ## Limits
 
 - `boot` is never written; `system` only under `share/info/config/`.
-- Edits and restores are refused unless the handheld is in its menus. Installing is allowed while you play, also
+- Removal works on the cards only. It never takes a whole card, a folder at the top of one (such as `ROMS`) or a
+  folder directly inside `MUOS`. There is no undo: put things back from the copy.
+- Edits, restores and removals are refused unless the handheld is in its menus. Installing is allowed while you play, also
   with `overwrite`; do not overwrite the game that is running.
 - A file already on the handheld with the same size is taken to be installed. Ask for `overwrite` to have the
   contents compared, for example after patching a ROM.

@@ -75,8 +75,30 @@ public class HostTests : IAsyncLifetime
 
         Assert.Equal(
             ["apply_change", "backup_saves", "check_game", "device_status", "list_backups", "list_files",
-             "plan_edit", "plan_install", "plan_restore", "read_file", "see_screen", "unlock"],
+             "plan_edit", "plan_install", "plan_remove", "plan_restore", "read_file", "see_screen", "unlock"],
             names.Order(StringComparer.Ordinal));
+    }
+
+    [Fact]
+    public async Task Removal_keeps_a_copy_unless_told_otherwise()
+    {
+        var tool = (await _client.ListToolsAsync(cancellationToken: Ct)).Single(t => t.Name == "plan_remove");
+        var keepCopy = tool.JsonSchema.GetProperty("properties").GetProperty("keep_copy");
+
+        Assert.True(keepCopy.GetProperty("default").GetBoolean());
+        Assert.DoesNotContain("keep_copy",
+            tool.JsonSchema.GetProperty("required").EnumerateArray().Select(name => name.GetString()));
+    }
+
+    [Fact]
+    public async Task Planning_a_removal_reaches_for_the_handheld()
+    {
+        var result = await _client.CallToolAsync("plan_remove",
+            new Dictionary<string, object?> { ["root"] = "mmc", ["paths"] = new[] { "ROMS/PS/a.bin" } },
+            cancellationToken: Ct);
+
+        Assert.True(result.IsError);
+        Assert.Contains("ANBERNIC_URL", ((TextContentBlock)result.Content[0]).Text);
     }
 
     [Fact]

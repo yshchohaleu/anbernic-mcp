@@ -126,6 +126,7 @@ Claude --MCP/stdio--> AnbernicMcp --HTTP--> dashboard on the handheld
 | `backup_saves` | No (writes to the PC) | No | Copies saves to a dated folder |
 | `list_backups` | No | No | Lists backups |
 | `plan_restore(backup, only?)` | No | No | Prepares a restore |
+| `plan_remove(root, paths, keep_copy?)` | No | No | Prepares removing files or folders, see [the removal design](2026-12-28-anbernic-mcp-removal-design.md) |
 | `apply_change(change_id, summary)` | **Yes** | Yes | Carries out one planned change |
 
 Roots are the dashboard's: `mmc` (SD1), `sdcard` (SD2), `usb`, `system` (`/opt/muos`), `boot`.
@@ -148,7 +149,7 @@ These rules cover stage 2 pushes too.
 - **Re-check before writing:** the change is less than 15 minutes old and unused, the session is still unlocked, and the files on both sides are unchanged since the plan. A change is used up once writing starts; after a failure the report says what happened, and a new plan skips what already arrived.
 - **Not under a running game:** edits, restores and pushes need a status reading taken after the call that shows the handheld in its menus with nothing running (`running.process` is `muxfrontend` and `running.content` is null). This adds up to about six seconds. Installs are allowed while playing.
 - **Protected:** `boot` is never written. `system` is written only under `share/info/config/`, where the RetroArch settings live. Writes to a path with `..` or a segment starting with a dot are refused.
-- **No deleting:** the only thing the server removes from the handheld is its own staging folder.
+- **Deleting:** only as [the removal design](2026-12-28-anbernic-mcp-removal-design.md) allows. Otherwise the only thing the server removes from the handheld is its own staging folder.
 - **Long copies** report progress, so Claude Code does not time them out.
 
 ### Editing files

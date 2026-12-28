@@ -22,7 +22,7 @@ internal sealed class ChangeTools(PendingChanges changes)
     [McpServerTool(Name = "apply_change", Destructive = true)]
     // Makes Claude Code ask the person every time, whatever permission mode is on.
     [McpMeta("anthropic/requiresUserInteraction", true)]
-    [Description("Carries out one change that a plan_ tool prepared. This is the only tool that writes to the " +
+    [Description("Carries out one change that a plan_ tool prepared. This is the only tool that changes the " +
                  "handheld. Show the person the plan's details first, then pass its id and its summary unchanged.")]
     public Task<string> ApplyChange(
         [Description("The id the plan returned.")] string change_id,

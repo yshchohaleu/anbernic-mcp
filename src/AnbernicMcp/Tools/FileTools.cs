@@ -2,12 +2,14 @@ using System.ComponentModel;
 using AnbernicMcp.Dashboard;
 using AnbernicMcp.Device;
 using AnbernicMcp.Files;
+using AnbernicMcp.Removal;
 using ModelContextProtocol.Server;
 
 namespace AnbernicMcp.Tools;
 
 [McpServerToolType]
-internal sealed class FileTools(DashboardClient client, FileReader reader, EditPlanner editor)
+internal sealed class FileTools(
+    DashboardClient client, FileReader reader, EditPlanner editor, RemovalPlanner remover)
 {
     private const int MaxItems = 500;
 
@@ -71,4 +73,16 @@ internal sealed class FileTools(DashboardClient client, FileReader reader, EditP
         [Description("Exact text to find and what to put there, applied in order.")] Replacement[] replacements,
         CancellationToken cancellationToken) => ToolRunner.RunAsync(async () =>
             ToolRunner.Planned(await editor.PlanAsync(DevicePath.Of(root, path), replacements, cancellationToken)));
+
+    [McpServerTool(Name = "plan_remove", ReadOnly = true)]
+    [Description("Prepares removing files or folders from a card and shows everything that would go. Nothing is " +
+                 "removed until apply_change. A copy is kept on this PC unless keep_copy is false; pass false only " +
+                 "when the person asks for that. A game can be several files: list its folder first and name them " +
+                 "all. Saves stay unless you name them.")]
+    public Task<string> PlanRemove(
+        [Description("mmc (SD1), sdcard (SD2) or usb.")] string root,
+        [Description("Files and folders below the root, such as ROMS/PS/Game.m3u.")] string[] paths,
+        [Description("Keep a copy on this PC of what is removed.")] bool keep_copy = true,
+        CancellationToken cancellationToken = default) => ToolRunner.RunAsync(async () =>
+            ToolRunner.Planned(await remover.PlanAsync(root, paths, keep_copy, cancellationToken)));
 }

@@ -3,6 +3,7 @@ using AnbernicMcp.Dashboard;
 using AnbernicMcp.Device;
 using AnbernicMcp.Files;
 using AnbernicMcp.Games;
+using AnbernicMcp.Removal;
 using AnbernicMcp.Saves;
 using AnbernicMcp.Screen;
 using Microsoft.Extensions.DependencyInjection;
@@ -34,5 +35,6 @@ public static class Registration
         .AddSingleton(services => new PortCatalogue(services.GetRequiredService<DashboardClient>()))
         .AddSingleton<GameCheck>()
         .AddSingleton<InstallPlanner>()
-        .AddSingleton<SaveBackups>();
+        .AddSingleton<SaveBackups>()
+        .AddSingleton<RemovalPlanner>();
 }
