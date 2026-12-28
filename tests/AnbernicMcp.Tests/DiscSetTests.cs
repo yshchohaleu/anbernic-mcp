@@ -1,0 +1,78 @@
+using AnbernicMcp.Games;
+
+namespace AnbernicMcp.Tests;
+
+public sealed class DiscSetTests : IDisposable
+{
+    private readonly string _folder = Directory.CreateTempSubdirectory("anbernic-disc").FullName;
+
+    public void Dispose() => Directory.Delete(_folder, recursive: true);
+
+    private string Write(string name, string text = "x")
+    {
+        var path = Path.Combine(_folder, name);
+        File.WriteAllText(path, text);
+        return path;
+    }
+
+    [Fact]
+    public void Cue_pulls_in_its_tracks()
+    {
+        var first = Write("Game (Track 1).bin");
+        var second = Write("track2.bin");
+        var cue = Write("Game.cue", """
+            FILE "Game (Track 1).bin" BINARY
+              TRACK 01 MODE2/2352
+                INDEX 01 00:00:00
+            FILE track2.bin BINARY
+              TRACK 02 AUDIO
+                INDEX 01 00:00:00
+            """);
+
+        Assert.Equal([first, second], DiscSet.TrackFiles(cue));
+    }
+
+    [Fact]
+    public void Gdi_pulls_in_its_tracks()
+    {
+        var first = Write("track 01.bin");
+        var second = Write("track02.raw");
+        var gdi = Write("Game.gdi", "2\n1 0 4 2352 \"track 01.bin\" 0\n2 600 0 2352 track02.raw 0\n");
+
+        Assert.Equal([first, second], DiscSet.TrackFiles(gdi));
+    }
+
+    [Fact]
+    public void Other_files_have_no_tracks() => Assert.Empty(DiscSet.TrackFiles(Write("Game.chd")));
+
+    [Fact]
+    public void Missing_track_names_it()
+    {
+        var cue = Write("Game.cue", "FILE \"Gone (Track 1).bin\" BINARY\n");
+
+        var error = Assert.Throws<AnbernicException>(() => DiscSet.TrackFiles(cue));
+
+        Assert.Equal(ErrorKind.NotFound, error.Kind);
+        Assert.Contains("Gone (Track 1).bin", error.Message);
+    }
+
+    [Theory]
+    [InlineData("FILE \"..\\secret.bin\" BINARY")]
+    [InlineData("FILE \"C:\\Windows\\win.ini\" BINARY")]
+    [InlineData("REM nothing here")]
+    public void A_cue_may_only_name_files_beside_it(string line)
+    {
+        var cue = Write("Game.cue", line + "\n");
+
+        var error = Assert.Throws<AnbernicException>(() => DiscSet.TrackFiles(cue));
+
+        Assert.Equal(ErrorKind.Invalid, error.Kind);
+    }
+
+    [Fact]
+    public void One_disc_has_no_playlist() => Assert.Null(DiscSet.Playlist(["a.chd"]));
+
+    [Fact]
+    public void Two_discs_list_in_given_order() =>
+        Assert.Equal("b.chd\na.chd\n", DiscSet.Playlist(["b.chd", "a.chd"]));
+}

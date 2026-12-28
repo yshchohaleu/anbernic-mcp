@@ -1,0 +1,349 @@
+using System.Security.Cryptography;
+using System.Text;
+using AnbernicMcp.Changes;
+using AnbernicMcp.Dashboard;
+using AnbernicMcp.Device;
+
+namespace AnbernicMcp.Games;
+
+public enum CopyAction { New, Skip, Replace }
+
+public enum CopyStage { Data, Index, Playlist }
+
+/// <summary>One file of an install. It comes from a file on the PC, or else from <paramref name="Content"/>.</summary>
+public sealed record CopyItem(
+    DevicePath Destination, long Bytes, CopyAction Action, CopyStage Stage,
+    string? SourceFile, byte[]? Content, DateTimeOffset SourceModified);
+
+public sealed record InstallRequest(
+    string System, string Title, IReadOnlyList<string> Files, string? Card, string? Folder, bool Overwrite,
+    IReadOnlyList<string> BiosFiles);
+
+/// <summary>Plans putting a game on the handheld: what goes where, shown before anything is copied.</summary>
+public sealed class InstallPlanner(
+    DashboardClient client, CardLayout layout, Catalogues catalogues, BiosInspector inspector, PendingChanges changes)
+{
+    private const int MaxTitle = 100;
+    private const int MaxSummary = 200;
+
+    private sealed record Folder(DevicePath Path, int Files);
+
+    /// <summary>A file wanted on the handheld, and what is at its place now.</summary>
+    private sealed record Wanted(DevicePath Destination, CopyStage Stage, string? Source, byte[]? Content, bool Bios)
+    {
+        public long Bytes { get; init; }
+        public DateTimeOffset Modified { get; init; }
+        public FileEntry? There { get; init; }
+        public CopyAction Action { get; init; }
+    }
+
+    public async Task<PlannedChange> PlanAsync(InstallRequest request, CancellationToken ct)
+    {
+        CheckName(request.Title, "title");
+        if (request.Title.Length > MaxTitle)
+            throw Invalid($"The title is over {MaxTitle} characters. Shorten it.");
+
+        var cores = await catalogues.CoresAsync(ct);
+        var system = cores.Find(request.System) ?? throw Invalid(
+            $"The handheld has no system called '{request.System}'. It knows: " +
+            string.Join(", ", cores.Systems.Select(known => known.Name)) + ".");
+
+        var sources = Sources(request.Files, out var discs);
+        var folder = await FolderAsync(system, cores, request.Card, request.Folder, ct);
+
+        var wanted = new List<Wanted>();
+        foreach (var source in sources)
+        {
+            var name = Path.GetFileName(source);
+            CheckName(name, "file name");
+            var stage = Path.GetExtension(name).ToLowerInvariant() is ".cue" or ".gdi" ? CopyStage.Index : CopyStage.Data;
+            wanted.Add(new Wanted(folder.Combine(name), stage, source, null, Bios: false));
+        }
+
+        if (DiscSet.Playlist([.. discs.Select(Path.GetFileName)!]) is { } playlist)
+            wanted.Add(new Wanted(folder.Combine(request.Title + ".m3u"), CopyStage.Playlist,
+                null, Encoding.UTF8.GetBytes(playlist), Bios: false));
+
+        wanted.AddRange(await BiosAsync(system, request.BiosFiles, ct));
+        CheckNamesDiffer(wanted);
+
+        var listings = new Dictionary<string, Listing?>();
+        for (var i = 0; i < wanted.Count; i++)
+            wanted[i] = await CompareAsync(wanted[i], listings, ct);
+
+        var copied = wanted.Where(file => file.Action != CopyAction.Skip).ToList();
+        if (copied.Count == 0)
+            throw new AnbernicException(ErrorKind.Refused,
+                $"{request.Title} is already on the handheld in {folder}: there is nothing to copy.");
+
+        var replaced = copied.Where(file => file.Action == CopyAction.Replace).ToList();
+        if (replaced.Count > 0 && !request.Overwrite)
+            throw new AnbernicException(ErrorKind.Refused,
+                "Already on the handheld and different: " +
+                string.Join(", ", replaced.Select(file => file.Destination.ToString())) +
+                ". Pass overwrite to replace them; the old copies are kept on the PC.");
+
+        await CheckRoomAsync(copied, ct);
+
+        var items = wanted.Select(file => new CopyItem(
+            file.Destination, file.Bytes, file.Action, file.Stage, file.Source, file.Content, file.Modified)).ToList();
+
+        return changes.Add(
+            Summary(request.Title, folder, copied),
+            await DetailsAsync(system, wanted, discs, ct),
+            verify: token => VerifyAsync(wanted, token),
+            apply: (_, _) => throw new NotImplementedException($"Copying {items.Count} files is not built yet."));
+    }
+
+    /// <summary>The given files with their tracks, and which of them are discs.</summary>
+    private static List<string> Sources(IReadOnlyList<string> files, out List<string> discs)
+    {
+        if (files.Count == 0) throw Invalid("Give at least one file.");
+
+        var given = new List<string>();
+        var tracks = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var all = new List<string>();
+        foreach (var file in files.Select(FullPath))
+        {
+            if (!File.Exists(file))
+                throw new AnbernicException(ErrorKind.NotFound, $"There is no file {file} on this PC.");
+            given.Add(file);
+            all.Add(file);
+            foreach (var track in DiscSet.TrackFiles(file))
+            {
+                tracks.Add(track);
+                all.Add(track);
+            }
+        }
+
+        // A track given next to its cue is part of that disc, not a disc of its own.
+        discs = [.. given.Where(file => !tracks.Contains(file)).Distinct(StringComparer.OrdinalIgnoreCase)];
+        return [.. all.Distinct(StringComparer.OrdinalIgnoreCase)];
+    }
+
+    private static string FullPath(string file) => Path.IsPathFullyQualified(file)
+        ? Path.GetFullPath(file)
+        : throw Invalid($"Give the full path of '{file}'.");
+
+    /// <summary>The folder for this system: the card where it already has the most files wins.</summary>
+    private async Task<DevicePath> FolderAsync(
+        SystemInfo system, CoreCatalogue cores, string? card, string? folder, CancellationToken ct)
+    {
+        var cards = await layout.GetCardsAsync(ct);
+        if (card is not null && !cards.Contains(card))
+            throw new AnbernicException(ErrorKind.NotFound,
+                $"There is no card '{card}'. The handheld has: {string.Join(", ", cards)}.");
+
+        var assign = await catalogues.AssignAsync(ct);
+        bool Belongs(string name) => assign.SystemFor(name) is { } mapped && cores.Find(mapped)?.Name == system.Name;
+
+        if (folder is not null && !Belongs(folder))
+            throw Invalid($"The handheld does not treat a folder '{folder}' as {system.Name}. " +
+                          $"Accepted names: {Accepted(assign, system, cores)}.");
+
+        // SD2 first, so that it wins when nothing else decides.
+        var preferred = card is not null ? [card] : cards.Reverse().ToList();
+        var found = new List<Folder>();
+        foreach (var candidate in preferred)
+        {
+            if (await client.BrowseAsync(DevicePath.Of(candidate, "ROMS"), ct) is not { } roms) continue;
+
+            var names = roms.Items.Where(item => item.IsDirectory &&
+                (folder is null ? Belongs(item.Name) : item.Name.Equals(folder, StringComparison.OrdinalIgnoreCase)));
+            foreach (var item in names)
+            {
+                var path = DevicePath.Of(candidate, $"ROMS/{item.Name}");
+                found.Add(new Folder(path, (await client.BrowseAsync(path, ct))?.Items.Count ?? 0));
+            }
+        }
+
+        if (found.Count > 0) return found.MaxBy(candidate => candidate.Files)!.Path;
+        if (folder is not null) return DevicePath.Of(preferred[0], $"ROMS/{folder}");
+
+        throw Invalid($"No ROMS folder for {system.Name} exists yet. Pass folder as one of: " +
+                      $"{Accepted(assign, system, cores)}.");
+    }
+
+    private static string Accepted(AssignMap assign, SystemInfo system, CoreCatalogue cores) => string.Join(", ",
+        assign.Folders.Where(name => cores.Find(assign.SystemFor(name)!)?.Name == system.Name)
+            .Order(StringComparer.Ordinal));
+
+    private async Task<IReadOnlyList<Wanted>> BiosAsync(
+        SystemInfo system, IReadOnlyList<string> files, CancellationToken ct)
+    {
+        if (files.Count == 0) return [];
+
+        var folder = await layout.LocateAsync("bios", ct);
+        var wanted = new List<Wanted>();
+        foreach (var source in files.Select(FullPath))
+        {
+            if (!File.Exists(source))
+                throw new AnbernicException(ErrorKind.NotFound, $"There is no file {source} on this PC.");
+
+            var hash = await HashAsync(source, ct);
+            var listed = system.Bios.FirstOrDefault(bios => hash.Equals(bios.Md5, StringComparison.OrdinalIgnoreCase))
+                ?? system.Bios.FirstOrDefault(bios => Path.GetFileName(bios.File)
+                    .Equals(Path.GetFileName(source), StringComparison.OrdinalIgnoreCase))
+                ?? throw Invalid($"{source} is not a BIOS file the handheld lists for {system.Name}: " +
+                                 "neither its contents nor its name match.");
+
+            wanted.Add(new Wanted(folder.Combine(listed.File), CopyStage.Data, source, null, Bios: true));
+        }
+
+        return wanted;
+    }
+
+    private static async Task<string> HashAsync(string file, CancellationToken ct)
+    {
+        await using var content = File.OpenRead(file);
+        return Convert.ToHexStringLower(await MD5.HashDataAsync(content, ct));
+    }
+
+    private static void CheckNamesDiffer(IEnumerable<Wanted> wanted)
+    {
+        var clash = wanted.GroupBy(file => file.Destination.ToString(), StringComparer.OrdinalIgnoreCase)
+            .FirstOrDefault(group => group.Count() > 1);
+        if (clash is not null)
+            throw Invalid($"Two files would have the same name, {clash.Key}: " +
+                          string.Join(" and ", clash.Select(file => file.Source ?? "the playlist")) + ".");
+    }
+
+    /// <summary>Fills in the size of a wanted file and what has to be done about the one already there.</summary>
+    private async Task<Wanted> CompareAsync(Wanted file, Dictionary<string, Listing?> listings, CancellationToken ct)
+    {
+        var info = file.Source is null ? null : new FileInfo(file.Source);
+        var bytes = info?.Length ?? file.Content!.Length;
+
+        var parent = file.Destination.Parent!;
+        if (!listings.TryGetValue(parent.ToString(), out var listing))
+            listings[parent.ToString()] = listing = await client.BrowseAsync(parent, ct);
+        var there = listing?.Items.FirstOrDefault(item =>
+            item.Name.Equals(file.Destination.Name, StringComparison.OrdinalIgnoreCase));
+
+        var destination = there is null ? file.Destination : parent.Combine(there.Name);
+        if (there is { IsDirectory: true }) throw Invalid($"{destination} is a folder.");
+
+        var action = there is null ? CopyAction.New : CopyAction.Replace;
+        if (there is not null && there.Bytes == bytes)
+        {
+            // Discs are told apart by size. A playlist or a BIOS of the right size can still be the wrong one.
+            var same = file.Content is null && !file.Bios;
+            if (!same)
+            {
+                var current = new MemoryStream();
+                await client.DownloadAsync(destination, current, ct);
+                var expected = file.Content ?? await File.ReadAllBytesAsync(file.Source!, ct);
+                same = current.ToArray().AsSpan().SequenceEqual(expected);
+            }
+
+            if (same) action = CopyAction.Skip;
+        }
+
+        return file with
+        {
+            Destination = destination,
+            Bytes = bytes,
+            Modified = info is null ? default : new DateTimeOffset(info.LastWriteTimeUtc, TimeSpan.Zero),
+            There = there,
+            Action = action,
+        };
+    }
+
+    private async Task CheckRoomAsync(IReadOnlyList<Wanted> copied, CancellationToken ct)
+    {
+        foreach (var card in copied.GroupBy(file => file.Destination.Root))
+        {
+            var needed = card.Sum(file => file.Bytes);
+            var free = (await client.BrowseAsync(DevicePath.Of(card.Key), ct))?.FreeBytes ?? 0;
+            if (needed > free)
+                throw new AnbernicException(ErrorKind.NoSpace,
+                    $"{card.Key} has {Size(free)} free and {Size(needed)} is needed.");
+        }
+    }
+
+    private async Task VerifyAsync(IReadOnlyList<Wanted> wanted, CancellationToken ct)
+    {
+        foreach (var file in wanted)
+        {
+            if (file.Source is not null)
+            {
+                var info = new FileInfo(file.Source);
+                if (!info.Exists || info.Length != file.Bytes || info.LastWriteTimeUtc != file.Modified.UtcDateTime)
+                    throw Changed(file.Source);
+            }
+
+            var now = await client.FindAsync(file.Destination, ct);
+            if (now?.Bytes != file.There?.Bytes || now?.Modified != file.There?.Modified)
+                throw Changed(file.Destination.ToString());
+        }
+    }
+
+    private async Task<IReadOnlyList<string>> DetailsAsync(
+        SystemInfo system, IReadOnlyList<Wanted> wanted, IReadOnlyList<string> discs, CancellationToken ct)
+    {
+        var lines = wanted.Select(file => file.Action switch
+        {
+            CopyAction.Skip => $"skip {file.Destination} (already there)",
+            CopyAction.Replace => $"replace {file.Destination} ({Size(file.There!.Bytes)} with {Size(file.Bytes)})",
+            _ => $"copy {file.Destination} ({Size(file.Bytes)})",
+        }).ToList();
+
+        if (discs.Count > 1)
+            lines.Add("playlist: " + string.Join(", ", discs.Select(Path.GetFileName)));
+
+        // How things stand now, before any BIOS file in this plan is copied.
+        lines.AddRange((await inspector.CheckAsync(system, ct)).Select(bios => $"BIOS {bios.File}: {bios.State switch
+        {
+            BiosState.Correct => "correct",
+            BiosState.WrongHash => "wrong hash",
+            BiosState.Missing => "missing",
+            _ => "present, no known hash",
+        }}"));
+        if (system.DefaultCore is not null)
+            lines.Add($"The default core, {system.DefaultCore}, {(system.DefaultNeedsBios ? "needs" : "does not need")} a BIOS.");
+
+        return lines;
+    }
+
+    private static string Summary(string title, DevicePath folder, IReadOnlyList<Wanted> copied)
+    {
+        var games = copied.Where(file => !file.Bios).ToList();
+        var bios = copied.Count - games.Count;
+        var replaced = copied.Count(file => file.Action == CopyAction.Replace);
+
+        var rest = games.Count > 0
+            ? $": {Count(games.Count, "file")} ({Size(games.Sum(file => file.Bytes))}) to {folder}"
+            : $": nothing new in {folder}";
+        if (bios > 0) rest += $", adds {Count(bios, "BIOS file")}";
+        rest += replaced == 0 ? ", replaces nothing" : $", replaces {Count(replaced, "file")}";
+
+        // The title gives way, so that what is replaced is never cut off.
+        var room = MaxSummary - "Install ".Length - rest.Length;
+        if (title.Length > room) title = title[..Math.Max(room - 3, 0)] + "...";
+        return "Install " + title + rest;
+    }
+
+    private static string Count(int count, string thing) => $"{count} {thing}{(count == 1 ? "" : "s")}";
+
+    private static string Size(long bytes) => bytes switch
+    {
+        >= 1024 * 1024 * 1024 => FormattableString.Invariant($"{bytes / (1024d * 1024 * 1024):0.0} GB"),
+        >= 1024 * 1024 => FormattableString.Invariant($"{bytes / (1024d * 1024):0.#} MB"),
+        >= 1024 => FormattableString.Invariant($"{bytes / 1024d:0.#} KB"),
+        _ => $"{bytes} B",
+    };
+
+    /// <summary>Refuses what the card's file system cannot hold, or would hide.</summary>
+    private static void CheckName(string name, string what)
+    {
+        if (name.Length == 0 || name.IndexOfAny(['\\', '/', ':', '*', '?', '"', '<', '>', '|']) >= 0 ||
+            name.Any(char.IsControl) || name.StartsWith('.') || name.EndsWith('.') || name.EndsWith(' '))
+            throw Invalid($"The {what} '{PendingChanges.Clamp(name)}' cannot be used on the card. It may not be " +
+                          "empty, start with a dot, end with a dot or space, or contain \\ / : * ? \" < > |.");
+    }
+
+    private static AnbernicException Changed(string what) => new(ErrorKind.Refused,
+        $"{what} has changed since the install was planned. Plan it again.");
+
+    private static AnbernicException Invalid(string message) => new(ErrorKind.Invalid, message);
+}

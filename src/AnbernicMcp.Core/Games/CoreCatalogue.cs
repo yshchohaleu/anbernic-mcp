@@ -91,5 +91,8 @@ public sealed class AssignMap
         return new AssignMap(systems);
     }
 
+    /// <summary>Every folder name that is mapped, as the handheld compares it.</summary>
+    public IReadOnlyCollection<string> Folders => _systems.Keys;
+
     public string? SystemFor(string folderName) => _systems.GetValueOrDefault(FolderNames.Normalize(folderName));
 }

@@ -31,5 +31,6 @@ public static class Registration
         .AddSingleton<Catalogues>()
         .AddSingleton<BiosInspector>()
         .AddSingleton(services => new PortCatalogue(services.GetRequiredService<DashboardClient>()))
-        .AddSingleton<GameCheck>();
+        .AddSingleton<GameCheck>()
+        .AddSingleton<InstallPlanner>();
 }
