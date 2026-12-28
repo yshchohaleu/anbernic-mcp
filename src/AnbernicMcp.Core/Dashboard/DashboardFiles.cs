@@ -1,0 +1,190 @@
+using System.Net.Http.Headers;
+using AnbernicMcp.Device;
+
+namespace AnbernicMcp.Dashboard;
+
+public sealed record FileEntry(string Name, bool IsDirectory, bool IsLink, long Bytes, DateTimeOffset Modified);
+
+public sealed record Listing(bool Protected, long TotalBytes, long FreeBytes, IReadOnlyList<FileEntry> Items);
+
+internal sealed record SpaceReply(long Total, long Free);
+
+internal sealed record ItemReply(string Name, bool Directory, bool Link, long Bytes, long Modified);
+
+internal sealed record BrowseReply(bool Protected, SpaceReply Space, IReadOnlyList<ItemReply> Items);
+
+public sealed partial class DashboardClient
+{
+    private const string Staging = "MUOS/anbernic-staging";
+    private static readonly TimeSpan MoveTimeout = TimeSpan.FromSeconds(60);
+
+    /// <summary>The contents of a folder, or null when there is no such folder.</summary>
+    public async Task<Listing?> BrowseAsync(DevicePath folder, CancellationToken ct)
+    {
+        BrowseReply reply;
+        try
+        {
+            reply = await GetJsonAsync<BrowseReply>(Url("browse", folder), ct);
+        }
+        catch (AnbernicException e) when (e.HttpStatus == 404 || e.Message.Contains("not a folder"))
+        {
+            return null;
+        }
+
+        return new Listing(reply.Protected, reply.Space.Total, reply.Space.Free,
+        [
+            .. reply.Items.Select(item => new FileEntry(
+                item.Name, item.Directory, item.Link, item.Bytes, DateTimeOffset.FromUnixTimeSeconds(item.Modified))),
+        ]);
+    }
+
+    /// <summary>One file or folder, or null. Cards ignore letter case, so this does too on a card.</summary>
+    public async Task<FileEntry?> FindAsync(DevicePath path, CancellationToken ct)
+    {
+        if (path.Parent is not { } parent) return null;
+        if (await BrowseAsync(parent, ct) is not { } listing) return null;
+
+        return listing.Items.FirstOrDefault(item => item.Name == path.Name)
+            ?? (path.IsCard
+                ? listing.Items.FirstOrDefault(item => item.Name.Equals(path.Name, StringComparison.OrdinalIgnoreCase))
+                : null);
+    }
+
+    public Task DownloadAsync(DevicePath file, Stream destination, CancellationToken ct) =>
+        ReceiveAsync(file, range: null, destination, ct);
+
+    public Task<byte[]> ReadStartAsync(DevicePath file, int maxBytes, CancellationToken ct) =>
+        ReadRangeAsync(file, new RangeHeaderValue(0, maxBytes - 1), ct);
+
+    public Task<byte[]> ReadTailAsync(DevicePath file, int maxBytes, CancellationToken ct) =>
+        ReadRangeAsync(file, new RangeHeaderValue(null, maxBytes), ct);
+
+    public async Task UploadAsync(
+        DevicePath file, Stream content, long length, IProgress<long>? sent, CancellationToken ct)
+    {
+        file.EnsureWritable();
+        // The dashboard rejects an upload before reading it and drops the connection, so find out first.
+        await EnsureUnlockedAsync(ct);
+
+        using var stall = new StallTimer(ct);
+        using var request = new HttpRequestMessage(HttpMethod.Put, Url("upload", file))
+        {
+            Content = new ProgressContent(content, length, sent, stall),
+        };
+        AddSystemHeader(request, file);
+        try
+        {
+            using var response = await SendAsync(request, HttpCompletionOption.ResponseContentRead, stall.Token);
+        }
+        catch (OperationCanceledException e) when (!ct.IsCancellationRequested)
+        {
+            throw Unreachable(e);
+        }
+    }
+
+    /// <summary>Moves within one storage, replacing a file already at the destination.</summary>
+    public async Task MoveAsync(DevicePath from, DevicePath to, CancellationToken ct)
+    {
+        from.EnsureWritable();
+        to.EnsureWritable();
+        if (from.Root != to.Root)
+            throw new AnbernicException(ErrorKind.Invalid, "Files can only be moved within one storage.");
+
+        using var request = new HttpRequestMessage(HttpMethod.Post, Url("move", from))
+        {
+            Content = new StringContent(to.Relative),
+        };
+        AddSystemHeader(request, from);
+        await SendWithinAsync(request, MoveTimeout, ct);
+    }
+
+    /// <summary>The only removal there is: the server's own staging folder and what is in it.</summary>
+    public async Task RemoveStagingAsync(DevicePath folder, CancellationToken ct)
+    {
+        if (!folder.IsCard ||
+            !(folder.Relative == Staging || folder.Relative.StartsWith(Staging + "/", StringComparison.Ordinal)))
+            throw new AnbernicException(ErrorKind.Refused,
+                $"Refusing to delete {folder}: only the server's own staging folder is ever removed.");
+        folder.EnsureWritable();
+
+        using var request = new HttpRequestMessage(HttpMethod.Delete, Url("remove", folder));
+        try
+        {
+            await SendWithinAsync(request, MoveTimeout, ct);
+        }
+        catch (AnbernicException e) when (e.HttpStatus == 404)
+        {
+            // Nothing was left over.
+        }
+    }
+
+    private static string Url(string action, DevicePath path)
+    {
+        var url = path.ToUrlPath();
+        var slash = url.IndexOf('/');
+        return $"api/files/{path.Root}/{action}{(slash < 0 ? "" : url[slash..])}";
+    }
+
+    private static void AddSystemHeader(HttpRequestMessage request, DevicePath path)
+    {
+        if (path.Root == "system") request.Headers.Add("X-muOS-System-Write", "confirm");
+    }
+
+    private async Task SendWithinAsync(HttpRequestMessage request, TimeSpan allowance, CancellationToken ct)
+    {
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        limit.CancelAfter(allowance);
+        try
+        {
+            using var response = await SendAsync(request, HttpCompletionOption.ResponseContentRead, limit.Token);
+        }
+        catch (OperationCanceledException e) when (!ct.IsCancellationRequested)
+        {
+            throw Unreachable(e);
+        }
+    }
+
+    private async Task<byte[]> ReadRangeAsync(DevicePath file, RangeHeaderValue range, CancellationToken ct)
+    {
+        var buffer = new MemoryStream();
+        try
+        {
+            await ReceiveAsync(file, range, buffer, ct);
+        }
+        catch (AnbernicException e) when (e.HttpStatus == 416)
+        {
+            // An empty file has no range to give.
+        }
+
+        return buffer.ToArray();
+    }
+
+    private async Task ReceiveAsync(DevicePath file, RangeHeaderValue? range, Stream destination, CancellationToken ct)
+    {
+        using var stall = new StallTimer(ct);
+        using var request = new HttpRequestMessage(HttpMethod.Get, Url("download", file));
+        request.Headers.Range = range;
+        try
+        {
+            using var response = await SendAsync(request, HttpCompletionOption.ResponseHeadersRead, stall.Token);
+            await using var source = await response.Content.ReadAsStreamAsync(stall.Token);
+            var buffer = new byte[81920];
+            long total = 0;
+            int read;
+            while ((read = await source.ReadAsync(buffer, stall.Token)) > 0)
+            {
+                await destination.WriteAsync(buffer.AsMemory(0, read), ct);
+                total += read;
+                stall.Reset();
+            }
+
+            if (response.Content.Headers.ContentLength is { } expected && total != expected)
+                throw Unreachable(new IOException($"{file} arrived cut short."));
+        }
+        catch (Exception e) when (!ct.IsCancellationRequested &&
+                                  e is OperationCanceledException or HttpRequestException or HttpIOException)
+        {
+            throw Unreachable(e);
+        }
+    }
+}
