@@ -77,7 +77,7 @@ public sealed partial class DashboardClient : IDisposable
         return await response.Content.ReadAsStringAsync(token);
     }, ct);
 
-    private async Task<T> GetJsonAsync<T>(string relativeUrl, CancellationToken ct)
+    internal async Task<T> GetJsonAsync<T>(string relativeUrl, CancellationToken ct)
     {
         var text = await GetStringAsync(relativeUrl, ct);
         try
