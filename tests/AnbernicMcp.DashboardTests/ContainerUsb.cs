@@ -1,3 +1,4 @@
+using System.Globalization;
 using AnbernicMcp.Dashboard;
 using AnbernicMcp.Device;
 using AnbernicMcp.Usb;
@@ -23,7 +24,13 @@ internal sealed class ContainerUsb(DashboardFixture dashboard) : IUsbHandheld
 
     public bool OpenFails { get; set; }
 
-    /// <summary>Called as an operation starts: list, create, send, rename or delete.</summary>
+    /// <summary>Whether there is a card in SD2.</summary>
+    public bool SecondCard { get; set; } = true;
+
+    /// <summary>How many connections are open.</summary>
+    public int Connections { get; private set; }
+
+    /// <summary>Called as an operation starts: list, create, send, rename, delete or download.</summary>
     public Action<string, DevicePath>? Before { get; set; }
 
     /// <summary>Something that happens on the handheld as a file is being deleted.</summary>
@@ -31,6 +38,9 @@ internal sealed class ContainerUsb(DashboardFixture dashboard) : IUsbHandheld
 
     /// <summary>What arrives of what was sent.</summary>
     public Func<byte[], byte[]> Sent { get; set; } = bytes => bytes;
+
+    /// <summary>What arrives of a file that is being downloaded, with nothing said about the rest.</summary>
+    public Func<byte[], byte[]> Received { get; set; } = bytes => bytes;
 
     public Func<DevicePath, IReadOnlyList<UsbEntry>, IReadOnlyList<UsbEntry>> Listed { get; set; } =
         (_, entries) => entries;
@@ -47,21 +57,61 @@ internal sealed class ContainerUsb(DashboardFixture dashboard) : IUsbHandheld
 
         using var client = new DashboardClient(dashboard.BaseUrl);
         var capacities = new Dictionary<string, long>();
-        foreach (var card in new[] { "mmc", "sdcard" })
+        var free = new Dictionary<string, long>();
+        foreach (var card in SecondCard ? new[] { "mmc", "sdcard" } : ["mmc"])
             if (await client.BrowseAsync(DevicePath.Of(card), ct) is { } listing)
+            {
                 capacities[card] = listing.TotalBytes + CapacityOffset;
-        return new Connection(this, capacities);
+                free[card] = listing.FreeBytes;
+            }
+
+        Connections++;
+        return new Connection(this, capacities, free);
     }
 
-    private sealed record Found(string Path, bool IsDirectory, long Bytes);
+    private sealed record Found(string Path, bool IsDirectory, long Bytes, DateTimeOffset Modified);
 
-    private sealed class Connection(ContainerUsb usb, Dictionary<string, long> capacities) : IUsbCards
+    private sealed class Connection(
+        ContainerUsb usb, Dictionary<string, long> capacities, Dictionary<string, long> free) : IUsbCards
     {
         public string Manufacturer => usb.Manufacturer;
 
         public string Model => usb.Model;
 
         public long? Capacity(string card) => capacities.TryGetValue(card, out var bytes) ? bytes : null;
+
+        public long? FreeBytes(string card) => free.TryGetValue(card, out var bytes) ? bytes : null;
+
+        public async Task DownloadAsync(
+            DevicePath file, Stream destination, IProgress<long>? received, CancellationToken ct)
+        {
+            var tree = await TreeAsync(file.Root);
+            if (Seen(tree, file) is not { IsDirectory: false } there)
+                throw new AnbernicException(ErrorKind.NotFound, $"The USB cable: there is no file {file}.");
+
+            var bytes = usb.Received((await usb.Read($"{Mount(file.Root)}/{there.Path}"))!);
+            try
+            {
+                usb.Before?.Invoke("download", file);
+                ct.ThrowIfCancellationRequested();
+            }
+            catch
+            {
+                // Cut off: half of it has arrived.
+                await destination.WriteAsync(bytes.AsMemory(0, bytes.Length / 2), CancellationToken.None);
+                throw;
+            }
+
+            // In pieces, as the real one does.
+            for (var at = 0; at < bytes.Length; at += 65536)
+            {
+                var count = Math.Min(65536, bytes.Length - at);
+                await destination.WriteAsync(bytes.AsMemory(at, count), ct);
+                received?.Report(at + count);
+            }
+
+            usb.Log.Add($"download {file}");
+        }
 
         public async Task<IReadOnlyList<UsbEntry>?> ListAsync(DevicePath folder, CancellationToken ct)
         {
@@ -77,7 +127,8 @@ internal sealed class ContainerUsb(DashboardFixture dashboard) : IUsbHandheld
                     .Where(item => item.Path.StartsWith(prefix, StringComparison.Ordinal) &&
                                    !item.Path[prefix.Length..].Contains('/') &&
                                    !usb._unseen.Contains($"{folder.Root}/{item.Path}"))
-                    .Select(item => new UsbEntry(item.Path[prefix.Length..], item.IsDirectory, item.Bytes)),
+                    .Select(item =>
+                        new UsbEntry(item.Path[prefix.Length..], item.IsDirectory, item.Bytes, item.Modified)),
             ]);
         }
 
@@ -171,16 +222,21 @@ internal sealed class ContainerUsb(DashboardFixture dashboard) : IUsbHandheld
             usb.Log.Add($"delete {folder}");
         }
 
-        public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+        public ValueTask DisposeAsync()
+        {
+            usb.Connections--;
+            return ValueTask.CompletedTask;
+        }
 
         private async Task<List<Found>> TreeAsync(string card)
         {
-            var output = await usb.Run($"find {Mount(card)} -mindepth 1 -printf '%y\\t%s\\t%P\\n'");
+            var output = await usb.Run($"find {Mount(card)} -mindepth 1 -printf '%y\\t%s\\t%T@\\t%P\\n'");
             return
             [
                 .. output.Split('\n', StringSplitOptions.RemoveEmptyEntries)
-                    .Select(line => line.Split('\t', 3))
-                    .Select(part => new Found(part[2], part[0] == "d", long.Parse(part[1]))),
+                    .Select(line => line.Split('\t', 4))
+                    .Select(part => new Found(part[3], part[0] == "d", long.Parse(part[1]),
+                        DateTimeOffset.FromUnixTimeSeconds((long)double.Parse(part[2], CultureInfo.InvariantCulture)))),
             ];
         }
 
@@ -212,6 +268,8 @@ internal sealed class ContainerUsb(DashboardFixture dashboard) : IUsbHandheld
     private Task<string> Run(string shell) => dashboard.ExecAsync(shell);
 
     private Task Write(string path, byte[] content) => dashboard.WriteFileAsync(path, content);
+
+    private Task<byte[]?> Read(string path) => dashboard.ReadFileAsync(path);
 
     private static string Quote(string value) => $"'{value.Replace("'", "'\\''")}'";
 }

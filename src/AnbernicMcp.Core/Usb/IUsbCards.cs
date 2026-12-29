@@ -2,7 +2,7 @@ using AnbernicMcp.Device;
 
 namespace AnbernicMcp.Usb;
 
-public sealed record UsbEntry(string Name, bool IsDirectory, long Bytes);
+public sealed record UsbEntry(string Name, bool IsDirectory, long Bytes, DateTimeOffset Modified);
 
 /// <summary>The handheld on the USB cable, when there is one.</summary>
 public interface IUsbHandheld
@@ -30,8 +30,14 @@ public interface IUsbCards : IAsyncDisposable
     /// <summary>The size of "mmc" (SD1) or "sdcard" (SD2), or null when it is not there.</summary>
     long? Capacity(string card);
 
+    /// <summary>The room left on a card, or null when it is not there.</summary>
+    long? FreeBytes(string card);
+
     /// <summary>What a folder holds, or null when there is no such folder.</summary>
     Task<IReadOnlyList<UsbEntry>?> ListAsync(DevicePath folder, CancellationToken ct);
+
+    /// <summary>Writes a file into destination, reporting the bytes so far. No such file is NotFound.</summary>
+    Task DownloadAsync(DevicePath file, Stream destination, IProgress<long>? received, CancellationToken ct);
 
     Task CreateFolderAsync(DevicePath folder, CancellationToken ct);
 
