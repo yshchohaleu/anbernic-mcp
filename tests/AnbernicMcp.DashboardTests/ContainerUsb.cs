@@ -26,6 +26,9 @@ internal sealed class ContainerUsb(DashboardFixture dashboard) : IUsbHandheld
     /// <summary>Called as an operation starts: list, create, send, rename or delete.</summary>
     public Action<string, DevicePath>? Before { get; set; }
 
+    /// <summary>Something that happens on the handheld as a file is being deleted.</summary>
+    public Func<string, DevicePath, Task>? Meanwhile { get; set; }
+
     /// <summary>What arrives of what was sent.</summary>
     public Func<byte[], byte[]> Sent { get; set; } = bytes => bytes;
 
@@ -136,6 +139,7 @@ internal sealed class ContainerUsb(DashboardFixture dashboard) : IUsbHandheld
         public async Task DeleteFileAsync(DevicePath file, CancellationToken ct)
         {
             usb.Before?.Invoke("delete", file);
+            if (usb.Meanwhile is { } meanwhile) await meanwhile("delete", file);
             var tree = await TreeAsync(file.Root);
             if (Seen(tree, file) is not { } there) return;
             if (there.IsDirectory) throw Refused($"{file} is a folder.");

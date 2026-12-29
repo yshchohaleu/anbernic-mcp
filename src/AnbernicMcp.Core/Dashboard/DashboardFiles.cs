@@ -175,7 +175,7 @@ public sealed partial class DashboardClient
     }
 
     /// <summary>"Not found" means gone only while the card itself is still there.</summary>
-    private async Task EnsureCardThereAsync(string card, CancellationToken ct)
+    internal async Task EnsureCardThereAsync(string card, CancellationToken ct)
     {
         if (await BrowseAsync(DevicePath.Of(card), ct) is null)
             throw new AnbernicException(ErrorKind.NotFound, $"The storage {card} is not available on the handheld.");

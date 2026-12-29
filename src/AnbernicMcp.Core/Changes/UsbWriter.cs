@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using AnbernicMcp.Dashboard;
 using AnbernicMcp.Device;
 using AnbernicMcp.Usb;
@@ -20,13 +21,95 @@ public sealed class UsbWriter(IUsbCards cards, DashboardClient client, BackupSto
 
     public Task EnsureReadyAsync(CancellationToken ct) => Task.CompletedTask;
 
-    public Task ReplaceAsync(DevicePath file, byte[] content, CancellationToken ct) =>
-        throw new NotSupportedException();
+    public async Task ReplaceAsync(DevicePath file, byte[] content, CancellationToken ct)
+    {
+        EnsureReachable(file);
+        var folder = file.Parent!;
+        var part = folder.Combine(PartFile.Name(RandomNumberGenerator.GetHexString(12, lowercase: true), 0));
+        var made = new List<DevicePath>();
+        DevicePath? old = null;
+        string? copies = null;
+        try
+        {
+            if (await client.FindAsync(file, ct) is { } there)
+            {
+                // Under the name it has on the card, which may differ in letter case.
+                old = folder.Combine(there.Name);
+                await backups.KeepAsync(old, copies = backups.NewReplacedFolder(), ct);
+            }
 
-    public Task RemoveFileAsync(DevicePath file, CancellationToken ct) => throw new NotSupportedException();
+            await RemovePartsInAsync(folder, ct);
+            await MakeAsync(folder, made, ct);
+            using (var stream = new MemoryStream(content))
+                await cards.SendAsync(part, stream, content.Length, null, ct);
 
-    public Task<bool> RemoveEmptyFolderAsync(DevicePath folder, CancellationToken ct) =>
-        throw new NotSupportedException();
+            // The whole contents, not only the size: an edit can keep the size, and the old file goes next.
+            if (!(await client.Sha256Async(part, ct)).AsSpan().SequenceEqual(SHA256.HashData(content)))
+                throw new AnbernicException(ErrorKind.Refused,
+                    $"{file.Name} did not arrive over USB as it was sent.");
+            ct.ThrowIfCancellationRequested();
+        }
+        catch (Exception e) when (e is AnbernicException or IOException or UnauthorizedAccessException)
+        {
+            await TryUndoAsync([part], made);
+            throw DeviceWriter.Untouched(e);
+        }
+        catch (OperationCanceledException)
+        {
+            await TryUndoAsync([part], made);
+            throw;
+        }
+
+        var target = old ?? file;
+        try
+        {
+            if (old is not null) await cards.DeleteFileAsync(old, CancellationToken.None);
+            await EnsureFreeAsync(target, CancellationToken.None);
+            await cards.RenameAsync(part, target.Name, CancellationToken.None);
+        }
+        catch (AnbernicException e)
+        {
+            if (old is not null && !await StillThereAsync(old))
+                throw new AnbernicException(e.Kind,
+                    $"The edit stopped after the old file was removed. {e.Message} The old file is on this PC " +
+                    $"in {copies}; the new one is on the card as {part.Name}. Plan it again.", e);
+
+            await TryUndoAsync([part], made);
+            throw DeviceWriter.Untouched(e);
+        }
+    }
+
+    public async Task RemoveFileAsync(DevicePath file, CancellationToken ct)
+    {
+        EnsureRemovable(file);
+        if (PartFile.Is(file.Name)) await RemovePartAsync(file, ct);
+        else await cards.DeleteFileAsync(file, ct);
+
+        // The card is asked, not the cable: what the cable does not see it "deletes" without a word.
+        if (await client.FindAsync(file, ct) is not null)
+            throw new AnbernicException(ErrorKind.Unavailable,
+                $"{file} is still on the handheld: it could not be removed over USB.");
+    }
+
+    public async Task<bool> RemoveEmptyFolderAsync(DevicePath folder, CancellationToken ct)
+    {
+        EnsureRemovable(folder);
+        if (folder.IsMainFolder)
+            throw new AnbernicException(ErrorKind.Refused,
+                $"Refusing to remove {folder}: it is one of the card's main folders.");
+
+        // Looked at over the dashboard, which shows everything that is there.
+        if (await client.BrowseAsync(folder, ct) is not { } listing)
+        {
+            await client.EnsureCardThereAsync(folder.Root, ct);
+            return true;
+        }
+
+        if (listing.Items.Count > 0) return false;
+
+        await cards.DeleteEmptyFolderAsync(folder, ct);
+        return true;
+    }
 
     public ValueTask DisposeAsync() => cards.DisposeAsync();
 
@@ -84,6 +167,17 @@ public sealed class UsbWriter(IUsbCards cards, DashboardClient client, BackupSto
         path.EnsureWritable();
     }
 
+    // What the dashboard's removals refuse, in their words, and what the cable cannot reach.
+    private static void EnsureRemovable(DevicePath path)
+    {
+        var why =
+            !path.IsCard || path.Relative.Length == 0 ? "only what is on a card is removed." :
+            path.Root is not ("mmc" or "sdcard") ? "the cable reaches only the cards." :
+            null;
+
+        if (why is not null) throw new AnbernicException(ErrorKind.Refused, $"Refusing to remove {path}: {why}");
+    }
+
     // What a copy that was cut off left: the dashboard route's staging folder, and part files. They are looked for
     // over the dashboard, because USB does not show all of them.
     private async Task RemoveLeftoversAsync(IReadOnlyList<WriteItem> items, CancellationToken ct)
@@ -92,13 +186,16 @@ public sealed class UsbWriter(IUsbCards cards, DashboardClient client, BackupSto
             await cards.DeleteStagingAsync(DevicePath.Of(card, Staging), ct);
 
         foreach (var folder in items.Select(item => item.Destination.Parent!).Distinct())
-        {
-            if (await client.BrowseAsync(folder, ct) is not { } listing) continue;
+            await RemovePartsInAsync(folder, ct);
+    }
 
-            foreach (var item in listing.Items.Where(
-                         item => !item.IsDirectory && !item.IsLink && PartFile.Is(item.Name)))
-                await RemovePartAsync(folder.Combine(item.Name), ct);
-        }
+    private async Task RemovePartsInAsync(DevicePath folder, CancellationToken ct)
+    {
+        if (await client.BrowseAsync(folder, ct) is not { } listing) return;
+
+        foreach (var item in listing.Items.Where(
+                     item => !item.IsDirectory && !item.IsLink && PartFile.Is(item.Name)))
+            await RemovePartAsync(folder.Combine(item.Name), ct);
     }
 
     // A send stopped part way leaves a half file that the card holds and USB does not see: it can be neither

@@ -40,7 +40,7 @@ public interface IUsbCards : IAsyncDisposable
 
     Task RenameAsync(DevicePath item, string newName, CancellationToken ct);
 
-    /// <summary>A file that is already gone is fine; a card that is gone is not.</summary>
+    /// <summary>A file that is already gone is fine; a card that is gone is not. A folder is refused.</summary>
     Task DeleteFileAsync(DevicePath file, CancellationToken ct);
 
     /// <summary>A folder that is already gone is fine. One with something in it is refused.</summary>
