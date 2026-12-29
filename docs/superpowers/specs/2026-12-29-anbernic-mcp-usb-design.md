@@ -1,6 +1,6 @@
 # Changes over the USB cable: design
 
-Date: 2026-12-29. Status: proposed.
+Date: 2026-12-29. Status: approved 2026-12-29.
 
 Adds to [the main design](2026-12-28-anbernic-mcp-design.md) and [removing files](2026-12-28-anbernic-mcp-removal-design.md).
 
