@@ -352,17 +352,17 @@ public sealed class DashboardReaders(DashboardClient client) : ICardReaders;
 - A USB listing: `Protected` false, `TotalBytes` the capacity, `FreeBytes` the free space, no links. `ReadStartAsync` and `ReadTailAsync` download the whole file and keep the part asked for.
 - `ContainerUsb` reports dates and free space from the container, and calls `Before` with `download`.
 
-- [ ] **Step 1: Write the failing tests.** `others` is a `DashboardReader` over a client that gets no answer, unless said.
+- [x] **Step 1: Write the failing tests.** `others` is a `DashboardReader` over a client that gets no answer, unless said.
   - `Lists_and_finds_like_the_dashboard`: names, sizes, dates (to the second) and free space equal a live `DashboardReader`'s; `FindAsync` of the name in other case, and of a non-English name, returns it.
   - `A_secret_is_masked`: `FileReader` on a config with a password shows `********`.
   - `The_end_of_a_log_is_read`: `tail_lines: 2` returns the last two lines of a file over 100 KB.
   - `Other_storages_stay_on_the_dashboard`: browsing `system` with a live `others` works and `Before` is not called.
   - `Pulled_before_use_says_to_plan_again`.
   - `A_download_cut_off_keeps_no_copy`: `Before` throws on `download`; `BackupStore.KeepAsync` leaves no file under the final name.
-- [ ] **Step 2: Run** `dotnet test --project tests/AnbernicMcp.DashboardTests --filter-class "*UsbReadTests"`. Expected: fails, `UsbReader` not found.
-- [ ] **Step 3: Implement.**
-- [ ] **Step 4: Run the same command.** Expected: PASS.
-- [ ] **Step 5: Commit** — `git commit -m "Read the cards over USB"`, by path.
+- [x] **Step 2: Run** `dotnet test --project tests/AnbernicMcp.DashboardTests --filter-class "*UsbReadTests"`. Expected: fails, `UsbReader` not found.
+- [x] **Step 3: Implement.**
+- [x] **Step 4: Run the same command.** Expected: PASS.
+- [x] **Step 5: Commit** — `git commit -m "Read the cards over USB"`, by path.
 
 ---
 
