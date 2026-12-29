@@ -330,11 +330,11 @@ public sealed class DashboardReaders(DashboardClient client) : ICardReaders;
 - The reader is the first parameter of: `CardLayout.GetCardsAsync` and `LocateAsync`, `Catalogues.AssignAsync`, `BiosInspector.CheckAsync`, `PortCatalogue.GetAsync`, `BackupStore.KeepAsync` and `KeepAsAsync`, `DeviceWriter.LeftoverBytesAsync`. `BackupStore` loses its client.
 - Planners, `FileReader`, `SaveBackups`, `GameCheck` and the two tools take `ICardReaders` and open one reader per call.
 
-- [ ] **Step 1: Write the failing test** `Card_files_are_read_only_through_the_reader`: the classes get a client whose handler throws on any request for `api/files`, the readers get a normal one; planning an install, an edit, a removal and a restore, reading a file, checking a game and backing up all succeed.
-- [ ] **Step 2: Run** `dotnet test --project tests/AnbernicMcp.DashboardTests --filter-class "*ReadingTests"`. Expected: build fails, `ICardReaders` not found.
-- [ ] **Step 3: Implement** the interfaces above and move every card read onto them. `DeviceWriter` writes through the client as before.
-- [ ] **Step 4: Run `dotnet test`.** Expected: all pass.
-- [ ] **Step 5: Commit** — `git commit -m "Read the cards through one door"`, by path.
+- [x] **Step 1: Write the failing test** `Card_files_are_read_only_through_the_reader`: the classes get a client whose handler throws on any request for `api/files`, the readers get a normal one; planning an install, an edit, a removal and a restore, reading a file, checking a game and backing up all succeed.
+- [x] **Step 2: Run** `dotnet test --project tests/AnbernicMcp.DashboardTests --filter-class "*ReadingTests"`. Expected: build fails, `ICardReaders` not found.
+- [x] **Step 3: Implement** the interfaces above and move every card read onto them. `DeviceWriter` writes through the client as before.
+- [x] **Step 4: Run `dotnet test`.** Expected: all pass.
+- [x] **Step 5: Commit** — `git commit -m "Read the cards through one door"`, by path.
 
 ---
 
