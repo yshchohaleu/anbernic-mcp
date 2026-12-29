@@ -384,15 +384,15 @@ public sealed class DashboardReaders(DashboardClient client) : ICardReaders;
 - `BackupManifest.GameWasRunning` and `BackupInfo.GameWasRunning` become `bool?`, null when it could not be told. `backup_saves` then warns `It could not be checked that no game was running, so its latest progress may be missing.`
 - `GameReport.Model` and `Version` become `string?`. `device_status` with no answer and a cable gives cards, free space and the three folders, leaves the rest null and warns `Wi-Fi did not answer: battery, versions and what is running are not known.` With neither, the error is as today.
 
-- [ ] **Step 1: Write the failing tests.**
+- [x] **Step 1: Write the failing tests.**
   - `Silence_is_found_out_in_seconds_and_remembered`: a handler that never answers; `AnswersAsync` is false in under 5 s, a second call makes no request, and after 31 s on a test clock it asks again.
   - `A_running_game_stops_a_usb_change_only_when_Wi_Fi_can_say_so` (theory): running → `Refused`; no answer → goes on and `NotChecked` holds the item; status not updating → goes on over USB, `Unavailable` over Wi-Fi.
   - `The_list_of_systems_is_kept`: fetched once, then read with no answer; with none kept, the message above.
   - `A_backup_with_no_answer_says_it_could_not_tell`: `Assert.Null(backup.GameWasRunning)`; an old manifest with `false` still lists.
-- [ ] **Step 2: Run** `dotnet test --project tests/AnbernicMcp.DashboardTests --filter-class "*WifiTests"`. Expected: fails, `WifiCheck` not found.
-- [ ] **Step 3: Implement.**
-- [ ] **Step 4: Run `dotnet test`.** Expected: all pass.
-- [ ] **Step 5: Commit** — `git commit -m "Let no Wi-Fi check hold up the cable"`, by path.
+- [x] **Step 2: Run** `dotnet test --project tests/AnbernicMcp.DashboardTests --filter-class "*WifiTests"`. Expected: fails, `WifiCheck` not found.
+- [x] **Step 3: Implement.**
+- [x] **Step 4: Run `dotnet test`.** Expected: all pass.
+- [x] **Step 5: Commit** — `git commit -m "Let no Wi-Fi check hold up the cable"`, by path.
 
 ---
 
