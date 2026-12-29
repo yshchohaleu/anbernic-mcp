@@ -1,6 +1,6 @@
 # Anbernic MCP
 
-An MCP server for a Windows PC that lets Claude work with an Anbernic handheld running MustardOS 2606.0
+An MCP server for a Windows or Linux PC that lets Claude work with an Anbernic handheld running MustardOS 2606.0
 "Andromeda", over its Web Dashboard. Claude can look at the handheld, install, fix and remove games and back up saves.
 
 Nothing on the handheld changes until you approve it: the `plan_` tools only show what would happen, and the one
@@ -15,15 +15,27 @@ PC first, and so are removed files unless you ask to skip that; the summary then
 
 ## Build and register
 
-You need the .NET 10 SDK.
+You need the .NET 10 SDK. In the repository folder, on either system:
 
-```powershell
+```
 dotnet publish src/AnbernicMcp -c Release -o publish
 ```
 
+Then register the program it built, giving its full path. On Windows:
+
 ```powershell
-claude mcp add --scope user anbernic -- "E:\projects\sandbox\ai\anbernic-mcp\publish\AnbernicMcp.exe"
+claude mcp add --scope user anbernic -- "$PWD\publish\AnbernicMcp.exe"
 ```
+
+On Linux:
+
+```bash
+claude mcp add --scope user anbernic -- "$PWD/publish/AnbernicMcp"
+```
+
+On Linux, the name `muos.local` is found through Avahi. If the handheld is not reached, install Avahi and its name
+lookup (`avahi-daemon` and `libnss-mdns` on Debian and Ubuntu), or set `ANBERNIC_URL` to the handheld's IP address
+(see Settings).
 
 ## Settings
 
@@ -32,12 +44,12 @@ Environment variables, all optional:
 | Variable | Default | Use |
 |---|---|---|
 | `ANBERNIC_URL` | `http://muos.local` | The handheld's address, such as `192.168.1.5` |
-| `ANBERNIC_BACKUP_DIR` | `%USERPROFILE%\AnbernicBackups` | Where copies are kept on the PC |
+| `ANBERNIC_BACKUP_DIR` | `%USERPROFILE%\AnbernicBackups` on Windows, `~/AnbernicBackups` on Linux | Where copies are kept on the PC |
 
-To set one, register with `-e`:
+To set one, register with `-e`, here on Windows (on Linux, use the program path shown above):
 
 ```powershell
-claude mcp add --scope user -e ANBERNIC_URL=192.168.1.5 anbernic -- "E:\projects\sandbox\ai\anbernic-mcp\publish\AnbernicMcp.exe"
+claude mcp add --scope user -e ANBERNIC_URL=192.168.1.5 anbernic -- "$PWD\publish\AnbernicMcp.exe"
 ```
 
 ## Using it
@@ -61,12 +73,13 @@ handheld, Claude asks for the code under **Web Dashboard Code** and then shows t
 
 Under `ANBERNIC_BACKUP_DIR`:
 
-- `saves\<date_time>\` holds each save backup with a `manifest.json` of sizes, dates and hashes.
-- `replaced\<date-time>\` holds every file that a change overwrote.
-- `removed\<date-time>\` holds the copies made for a removal. A copy that did not finish is deleted. If a removal
+- `saves/<date_time>/` holds each save backup with a `manifest.json` of sizes, dates and hashes.
+- `replaced/<date-time>/` holds every file that a change overwrote.
+- `removed/<date-time>/` holds the copies made for a removal. A copy that did not finish is deleted. If a removal
   stops after copying and changes nothing, its copies stay and the message names the folder.
 
-Nothing there is pruned. Ports that keep saves inside their own folder are not covered.
+Nothing there is pruned. Ports that keep saves inside their own folder are not covered. Copies are named as Windows
+can store them, on Linux too, so the folder can be moved from one to the other.
 
 ## Limits
 
@@ -82,7 +95,8 @@ Nothing there is pruned. Ports that keep saves inside their own folder are not c
 
 ## Tests
 
-Docker Desktop must be running: one test project runs the real MustardOS dashboard server in a container, built
+Docker must be running (Docker Desktop on Windows, Docker Engine on Linux): one test project runs the real
+MustardOS dashboard server in a container, built
 from the [MustardOS/frontend](https://github.com/MustardOS/frontend) source (GPL-3.0) when the image is made.
 
 ```powershell
