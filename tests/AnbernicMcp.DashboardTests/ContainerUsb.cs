@@ -204,10 +204,12 @@ internal sealed class ContainerUsb(DashboardFixture dashboard) : IUsbHandheld
             usb.Before?.Invoke("delete", folder);
             var tree = await TreeAsync(folder.Root);
             if (Seen(tree, folder) is not { } there) return;
-            if (tree.Any(item => item.Path.StartsWith(there.Path + "/", StringComparison.Ordinal)))
+            if (tree.Any(item => item.Path.StartsWith(there.Path + "/", StringComparison.Ordinal) &&
+                                 !usb._unseen.Contains($"{folder.Root}/{item.Path}")))
                 throw Refused($"{folder} is not empty.");
 
-            await usb.Run($"rmdir {Quote($"{Mount(folder.Root)}/{there.Path}")}");
+            // The real one takes what it does not list along with the folder.
+            await usb.Run($"rm -r {Quote($"{Mount(folder.Root)}/{there.Path}")}");
             usb.Log.Add($"delete {folder}");
         }
 
