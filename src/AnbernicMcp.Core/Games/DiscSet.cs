@@ -2,6 +2,9 @@ using System.Text.RegularExpressions;
 
 namespace AnbernicMcp.Games;
 
+/// <summary>A file on this PC, and what it is called on the card.</summary>
+public sealed record GameFile(string Path, string Name);
+
 /// <summary>The files that make up a disc game.</summary>
 public static partial class DiscSet
 {
@@ -14,7 +17,7 @@ public static partial class DiscSet
     private static partial Regex GdiTrack();
 
     /// <summary>The track files a .cue or .gdi names, beside it. Other files have none.</summary>
-    public static IReadOnlyList<string> TrackFiles(string file)
+    public static IReadOnlyList<GameFile> TrackFiles(string file)
     {
         var extension = Path.GetExtension(file).ToLowerInvariant();
         if (extension is not (".cue" or ".gdi")) return [];
@@ -22,7 +25,7 @@ public static partial class DiscSet
         var names = (extension == ".cue" ? CueFile() : GdiTrack())
             .Matches(File.ReadAllText(file))
             .Select(match => match.Groups["name"].Value)
-            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .Distinct(StringComparer.Ordinal)
             .ToList();
         if (names.Count == 0)
             throw new AnbernicException(ErrorKind.Invalid, $"{file} does not name any track files.");
@@ -36,12 +39,29 @@ public static partial class DiscSet
                     throw new AnbernicException(ErrorKind.Invalid,
                         $"{file} names '{name}', which is not a file beside it.");
 
-                var track = Path.Combine(Path.GetDirectoryName(file)!, name);
-                return System.IO.File.Exists(track)
-                    ? track
-                    : throw new AnbernicException(ErrorKind.NotFound, $"{file} needs '{name}', which is not there.");
-            }),
+                return new GameFile(Beside(file, name), name);
+            }).DistinctBy(track => track.Path, PcPaths.Comparer),
         ];
+    }
+
+    /// <summary>Where the file a cue or gdi names is. Its letter case may differ, as Windows allows.</summary>
+    private static string Beside(string file, string name)
+    {
+        var folder = Path.GetDirectoryName(file)!;
+        var exact = Path.Combine(folder, name);
+        if (File.Exists(exact)) return exact;
+
+        var alike = Directory.EnumerateFiles(folder)
+            .Where(other => Path.GetFileName(other).Equals(name, StringComparison.OrdinalIgnoreCase))
+            .ToList();
+        return alike.Count switch
+        {
+            1 => alike[0],
+            0 => throw new AnbernicException(ErrorKind.NotFound, $"{file} needs '{name}', which is not there."),
+            _ => throw new AnbernicException(ErrorKind.Invalid,
+                $"{file} needs '{name}', and several files have that name in other letter case: " +
+                string.Join(", ", alike.Select(Path.GetFileName).Order(StringComparer.Ordinal)) + ". Keep one."),
+        };
     }
 
     /// <summary>What a playlist may list. Anything else given with a game belongs to it: patches, .sbi, .sub.</summary>

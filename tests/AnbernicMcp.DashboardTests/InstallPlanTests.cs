@@ -228,6 +228,32 @@ public class InstallPlanTests(DashboardFixture dashboard) : IAsyncLifetime
     }
 
     [Fact]
+    public async Task A_track_goes_to_the_card_as_the_cue_spells_it()
+    {
+        await Card("/mnt/mmc/ROMS/PS/x.chd");
+        var track = Pc("game.bin");
+        var cue = Pc("game.cue", "FILE \"GAME.BIN\" BINARY\n");
+
+        var change = await Plan([track, cue]);
+
+        var bin = Assert.Single(change.Details,
+            line => line.StartsWith("copy ") && line.Contains(".bin", StringComparison.OrdinalIgnoreCase));
+        Assert.StartsWith("copy mmc/ROMS/PS/GAME.BIN ", bin);
+    }
+
+    [Fact]
+    public async Task Files_that_differ_only_in_case_are_not_merged()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "Windows has one file where names differ only in case.");
+        await Card("/mnt/mmc/ROMS/PS/x.chd");
+
+        var error = await Fails(Plan([Pc("Crash.chd", "one"), Pc("crash.chd", "other")]));
+
+        Assert.Equal(ErrorKind.Invalid, error.Kind);
+        Assert.Contains("same name", error.Message);
+    }
+
+    [Fact]
     public async Task A_playlist_with_another_order_is_not_taken_as_installed()
     {
         await Card("/mnt/mmc/ROMS/PS/Crash.m3u", "b.chd\na.chd\n");

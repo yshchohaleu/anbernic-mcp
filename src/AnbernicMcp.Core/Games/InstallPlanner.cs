@@ -57,7 +57,7 @@ public sealed class InstallPlanner(
         var wanted = new List<Wanted>();
         foreach (var source in sources)
         {
-            var name = Path.GetFileName(source);
+            var name = source.Name;
             CheckName(name, "file name");
             var stage = Path.GetExtension(name).ToLowerInvariant() switch
             {
@@ -65,7 +65,7 @@ public sealed class InstallPlanner(
                 ".m3u" => CopyStage.Playlist,
                 _ => CopyStage.Data,
             };
-            wanted.Add(new Wanted(folder.Combine(name), stage, source, null, Bios: false));
+            wanted.Add(new Wanted(folder.Combine(name), stage, source.Path, null, Bios: false));
         }
 
         if (DiscSet.Playlist([.. discs.Select(Path.GetFileName)!]) is { } playlist)
@@ -131,12 +131,13 @@ public sealed class InstallPlanner(
     }
 
     /// <summary>The given files with their tracks, and which of them are discs.</summary>
-    private static List<string> Sources(IReadOnlyList<string> files, out List<string> discs)
+    private static List<GameFile> Sources(IReadOnlyList<string> files, out List<string> discs)
     {
         if (files.Count == 0) throw Invalid("Give at least one file.");
 
         var given = new List<string>();
-        var tracks = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        // Each track, with the name its cue or gdi calls it by.
+        var tracks = new Dictionary<string, string>(PcPaths.Comparer);
         var all = new List<string>();
         foreach (var file in files.Select(FullPath))
         {
@@ -146,8 +147,8 @@ public sealed class InstallPlanner(
             all.Add(file);
             foreach (var track in DiscSet.TrackFiles(file))
             {
-                tracks.Add(track);
-                all.Add(track);
+                tracks.TryAdd(track.Path, track.Name);
+                all.Add(track.Path);
             }
         }
 
@@ -155,9 +156,10 @@ public sealed class InstallPlanner(
         // the files is used as it is.
         discs = given.Any(file => Path.GetExtension(file).Equals(".m3u", StringComparison.OrdinalIgnoreCase))
             ? []
-            : [.. DiscSet.Discs([.. given.Where(file => !tracks.Contains(file))
-                .Distinct(StringComparer.OrdinalIgnoreCase)])];
-        return [.. all.Distinct(StringComparer.OrdinalIgnoreCase)];
+            : [.. DiscSet.Discs([.. given.Where(file => !tracks.ContainsKey(file))
+                .Distinct(PcPaths.Comparer)])];
+        return [.. all.Distinct(PcPaths.Comparer)
+            .Select(file => new GameFile(file, tracks.GetValueOrDefault(file) ?? Path.GetFileName(file)))];
     }
 
     private static string FullPath(string file) => Path.IsPathFullyQualified(file)

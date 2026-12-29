@@ -29,7 +29,7 @@ public sealed class DiscSetTests : IDisposable
                 INDEX 01 00:00:00
             """);
 
-        Assert.Equal([first, second], DiscSet.TrackFiles(cue));
+        Assert.Equal([first, second], DiscSet.TrackFiles(cue).Select(track => track.Path));
     }
 
     [Fact]
@@ -39,7 +39,7 @@ public sealed class DiscSetTests : IDisposable
         var second = Write("track02.raw");
         var gdi = Write("Game.gdi", "2\n1 0 4 2352 \"track 01.bin\" 0\n2 600 0 2352 track02.raw 0\n");
 
-        Assert.Equal([first, second], DiscSet.TrackFiles(gdi));
+        Assert.Equal([first, second], DiscSet.TrackFiles(gdi).Select(track => track.Path));
     }
 
     [Fact]
@@ -54,6 +54,42 @@ public sealed class DiscSetTests : IDisposable
 
         Assert.Equal(ErrorKind.NotFound, error.Kind);
         Assert.Contains("Gone (Track 1).bin", error.Message);
+    }
+
+    [Fact]
+    public void A_track_is_found_whatever_its_letter_case()
+    {
+        Write("game (track 1).bin");
+        var cue = Write("Game.cue", "FILE \"GAME (Track 1).BIN\" BINARY\n");
+
+        var track = Assert.Single(DiscSet.TrackFiles(cue));
+
+        Assert.Equal("GAME (Track 1).BIN", track.Name);
+        Assert.True(File.Exists(track.Path));
+    }
+
+    [Fact]
+    public void An_exact_name_wins()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "Windows has one file where names differ only in case.");
+        Write("Track.bin");
+        var exact = Write("track.bin");
+        var cue = Write("Game.cue", "FILE \"track.bin\" BINARY\n");
+
+        Assert.Equal(exact, Assert.Single(DiscSet.TrackFiles(cue)).Path);
+    }
+
+    [Fact]
+    public void Names_differing_only_in_case_are_refused()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "Windows has one file where names differ only in case.");
+        Write("Track.bin");
+        Write("TRACK.bin");
+        var cue = Write("Game.cue", "FILE \"track.bin\" BINARY\n");
+
+        var error = Assert.Throws<AnbernicException>(() => DiscSet.TrackFiles(cue));
+
+        Assert.Equal(ErrorKind.Invalid, error.Kind);
     }
 
     [Theory]
