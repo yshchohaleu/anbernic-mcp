@@ -3,6 +3,7 @@ using AnbernicMcp.Dashboard;
 using AnbernicMcp.Device;
 using AnbernicMcp.Games;
 using AnbernicMcp.Reading;
+using AnbernicMcp.Usb;
 
 namespace AnbernicMcp.DashboardTests;
 
@@ -17,4 +18,22 @@ internal static class Parts
     /// <param name="pc">The backup folder, where the list of systems is kept.</param>
     public static Catalogues Catalogues(DashboardClient client, CardLayout layout, string pc) =>
         new(client, layout, Wifi(client), new BackupStore(pc, TimeProvider.System));
+}
+
+/// <summary>Reading over the cable, with a dashboard behind it for what is not on the cards.</summary>
+internal sealed class ThroughCable(ContainerUsb usb, DashboardClient others) : ICardReaders
+{
+    public Task<ICardReader> OpenAsync(CancellationToken ct) =>
+        Task.FromResult<ICardReader>(new UsbReader(usb.OpenAsync, new DashboardReader(others)));
+
+    public Task<ICardReader> OpenAsync(bool overUsb, CancellationToken ct) => OpenAsync(ct);
+}
+
+/// <summary>Every change over the cable.</summary>
+internal sealed class CableRoute(ContainerUsb usb, DashboardClient client, BackupStore store) : IChangeRouter
+{
+    public async Task<Route> ChooseAsync(
+        IReadOnlyList<DevicePath> footprint, bool readOverUsb, CancellationToken ct) =>
+        new(new UsbWriter((await usb.OpenAsync(ct))!, Parts.Wifi(client), client, store),
+            OverUsb: true, WhyNotUsb: null);
 }

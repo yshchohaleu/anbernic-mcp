@@ -61,7 +61,7 @@ public class UsbCopyTests(DashboardFixture dashboard) : IAsyncLifetime
         IProgress<TransferProgress>? progress = null, CancellationToken? ct = null)
     {
         var store = new BackupStore(_pc, TimeProvider.System);
-        await using var writer = new UsbWriter((await _usb.OpenAsync(Ct))!, _client, store);
+        await using var writer = new UsbWriter((await _usb.OpenAsync(Ct))!, Parts.Wifi(_client), _client, store);
         await writer.StagedAsync(Change, items, beforeMoving ?? (_ => Task.CompletedTask), progress, ct ?? Ct);
     }
 

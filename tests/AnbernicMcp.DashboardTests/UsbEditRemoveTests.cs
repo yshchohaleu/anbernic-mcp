@@ -18,14 +18,6 @@ public class UsbEditRemoveTests(DashboardFixture dashboard) : IAsyncLifetime
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
-    /// <summary>Every change over the cable.</summary>
-    private sealed class Cable(ContainerUsb usb, DashboardClient client, BackupStore store) : IChangeRouter
-    {
-        public async Task<Route> ChooseAsync(
-            IReadOnlyList<DevicePath> footprint, bool readOverUsb, CancellationToken ct) =>
-            new(new UsbWriter((await usb.OpenAsync(ct))!, client, store), OverUsb: true, WhyNotUsb: null);
-    }
-
     private readonly string _pc = Directory.CreateTempSubdirectory("anbernic-usbedit").FullName;
     private readonly ContainerUsb _usb = new(dashboard);
     // Never unlocked: the dashboard is only read.
@@ -38,7 +30,7 @@ public class UsbEditRemoveTests(DashboardFixture dashboard) : IAsyncLifetime
         await dashboard.ResetCardsAsync();
         _store = new BackupStore(_pc, TimeProvider.System);
         _changes = new PendingChanges(
-            TimeProvider.System, new Cable(_usb, _client, _store), new DashboardReaders(_client));
+            TimeProvider.System, new CableRoute(_usb, _client, _store), new DashboardReaders(_client));
         await Card($"{Ps}/x.chd", "x");
     }
 
@@ -60,7 +52,8 @@ public class UsbEditRemoveTests(DashboardFixture dashboard) : IAsyncLifetime
     private async Task<string> PartFiles() =>
         (await dashboard.ExecAsync("find /mnt/mmc /mnt/sdcard -name '*.part'")).Trim();
 
-    private async Task<UsbWriter> Writer() => new((await _usb.OpenAsync(Ct))!, _client, _store);
+    private async Task<UsbWriter> Writer() =>
+        new((await _usb.OpenAsync(Ct))!, Parts.Wifi(_client), _client, _store);
 
     private Task<string> Apply(PlannedChange change) => _changes.ApplyAsync(change.Id, change.Summary, null, Ct);
 

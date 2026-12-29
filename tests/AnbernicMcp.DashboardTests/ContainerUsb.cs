@@ -47,8 +47,8 @@ internal sealed class ContainerUsb(DashboardFixture dashboard) : IUsbHandheld
 
     public List<string> Log { get; } = [];
 
-    /// <summary>Makes a file on the card one that the handheld does not see, as after a copy that was stopped.</summary>
-    public void Lose(DevicePath file) => _unseen.Add(file.ToString());
+    /// <summary>Makes a file or folder on the card one that the handheld does not see.</summary>
+    public void Lose(DevicePath path) => _unseen.Add(path.ToString());
 
     public async Task<IUsbCards?> OpenAsync(CancellationToken ct)
     {
@@ -118,7 +118,7 @@ internal sealed class ContainerUsb(DashboardFixture dashboard) : IUsbHandheld
             usb.Before?.Invoke("list", folder);
             var tree = await TreeAsync(folder.Root);
             var here = Find(tree, folder.Relative);
-            if (folder.Relative.Length > 0 && here is not { IsDirectory: true }) return null;
+            if (folder.Relative.Length > 0 && Seen(tree, folder) is not { IsDirectory: true }) return null;
 
             var prefix = folder.Relative.Length == 0 ? "" : here!.Path + "/";
             return usb.Listed(folder,
@@ -203,7 +203,7 @@ internal sealed class ContainerUsb(DashboardFixture dashboard) : IUsbHandheld
         {
             usb.Before?.Invoke("delete", folder);
             var tree = await TreeAsync(folder.Root);
-            if (Find(tree, folder.Relative) is not { } there) return;
+            if (Seen(tree, folder) is not { } there) return;
             if (tree.Any(item => item.Path.StartsWith(there.Path + "/", StringComparison.Ordinal)))
                 throw Refused($"{folder} is not empty.");
 

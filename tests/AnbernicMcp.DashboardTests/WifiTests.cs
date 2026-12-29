@@ -73,15 +73,6 @@ public class WifiTests(DashboardFixture dashboard) : IAsyncLifetime
             Task.FromResult(new HttpResponseMessage(HttpStatusCode.ServiceUnavailable));
     }
 
-    /// <summary>The cable, with a dashboard behind it for what is not on the cards.</summary>
-    private sealed class Cable(ContainerUsb usb, DashboardClient others) : ICardReaders
-    {
-        public Task<ICardReader> OpenAsync(CancellationToken ct) =>
-            Task.FromResult<ICardReader>(new UsbReader(usb.OpenAsync, new DashboardReader(others)));
-
-        public Task<ICardReader> OpenAsync(bool overUsb, CancellationToken ct) => OpenAsync(ct);
-    }
-
     private Task Card(string path, string text) => dashboard.WriteFileAsync(path, Encoding.UTF8.GetBytes(text));
 
     private Menus MenusOver(DashboardClient client) =>
@@ -99,7 +90,7 @@ public class WifiTests(DashboardFixture dashboard) : IAsyncLifetime
 
     private SaveBackups Saves(DashboardClient client, PendingChanges? changes = null)
     {
-        var cards = new Cable(_usb, client);
+        var cards = new ThroughCable(_usb, client);
         return new SaveBackups(cards, new CardLayout(), MenusOver(client), Store(),
             changes ?? Changes(client, cards), TimeProvider.System);
     }
@@ -208,7 +199,7 @@ public class WifiTests(DashboardFixture dashboard) : IAsyncLifetime
     {
         var game = Path.Combine(_pc, "Game.chd");
         await File.WriteAllTextAsync(game, "game", Ct);
-        var cards = new Cable(_usb, _silent);
+        var cards = new ThroughCable(_usb, _silent);
         var layout = new CardLayout();
         var planner = new InstallPlanner(cards, layout, CataloguesOver(_silent, _pc), new BiosInspector(layout),
             new DeviceWriter(_silent, Store()), Changes(_silent, cards));
@@ -225,7 +216,7 @@ public class WifiTests(DashboardFixture dashboard) : IAsyncLifetime
     {
         await CataloguesOver(_live, _pc).CoresAsync(true, Ct);
         var layout = new CardLayout();
-        var check = new GameCheck(new Cable(_usb, _silent), new DeviceState(_silent, TimeProvider.System),
+        var check = new GameCheck(new ThroughCable(_usb, _silent), new DeviceState(_silent, TimeProvider.System),
             new WifiCheck(_silent, _clock), layout, CataloguesOver(_silent, _pc), new BiosInspector(layout),
             new PortCatalogue(new NoInternet()));
 
@@ -276,7 +267,7 @@ public class WifiTests(DashboardFixture dashboard) : IAsyncLifetime
         await Card("/mnt/mmc/MUOS/save/file/a.srm", "save a");
         await Card("/mnt/mmc/ROMS/PS/Game.chd", "game");
         var client = answers ? _live : _silent;
-        var cards = new Cable(_usb, client);
+        var cards = new ThroughCable(_usb, client);
         var changes = Changes(client, cards);
         var saves = Saves(client, changes);
         var backup = await saves.CreateAsync(null, Ct);
@@ -294,7 +285,7 @@ public class WifiTests(DashboardFixture dashboard) : IAsyncLifetime
     [Fact]
     public async Task Status_without_Wi_Fi_shows_the_cards_and_says_what_is_missing()
     {
-        var status = await Overviews(_silent, new Cable(_usb, _silent)).ReadAsync(Ct);
+        var status = await Overviews(_silent, new ThroughCable(_usb, _silent)).ReadAsync(Ct);
 
         Assert.Equal(["mmc", "sdcard"], status.Cards.ToArray());
         Assert.Equal(["mmc", "sdcard"], status.FreeBytes!.Keys.Order().ToArray());
@@ -313,7 +304,7 @@ public class WifiTests(DashboardFixture dashboard) : IAsyncLifetime
     [Fact]
     public async Task Status_over_the_cable_with_Wi_Fi_is_as_full_as_ever()
     {
-        var status = await Overviews(_live, new Cable(_usb, _live)).ReadAsync(Ct);
+        var status = await Overviews(_live, new ThroughCable(_usb, _live)).ReadAsync(Ct);
 
         Assert.Equal(("Anbernic RG40XX-H", "2606.0", 80), (status.Model, status.Version, status.BatteryPercent));
         Assert.True(status.Unlocked);

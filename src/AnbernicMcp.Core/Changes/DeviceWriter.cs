@@ -108,7 +108,7 @@ public sealed class DeviceWriter(DashboardClient client, BackupStore backups) : 
         return total;
     }
 
-    private static async Task<IEnumerable<FileEntry>> PartFilesAsync(
+    internal static async Task<IEnumerable<FileEntry>> PartFilesAsync(
         ICardReader reader, DevicePath folder, CancellationToken ct) =>
         (await reader.BrowseAsync(folder, ct))?.Items
             .Where(item => !item.IsDirectory && !item.IsLink && PartFile.Is(item.Name)) ?? [];
