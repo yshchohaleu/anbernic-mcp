@@ -22,7 +22,7 @@ USB device id contains `VID_1D6B&PID_0100`. The status model name does not conta
 3. **Stopping a copy from the PC** (64 MB, stopped after 10 MB): USB keeps working: **passed**, with two surprises.
    - The send call returned after 32 s, with `System.AggregateException`, not `OperationCanceledException`.
    - The half file (10379252 bytes) stayed on the card. The dashboard showed it; USB did not list it, said it did not exist, and could not delete it, on a new connection too. Sending one byte over its name made it visible again, and deleting it then took 12 ms.
-4. **A copy outlasting the sleep timer:** **not run yet**. Idle sleep was off (`config/settings/power/idle_sleep` = `0`).
+4. **A copy outlasting the sleep timer:** **not run**, by choice. Idle sleep was off (`config/settings/power/idle_sleep` = `0`), so whether an idle sleep cuts off a copy is unknown.
 
 ## For the Windows library code
 

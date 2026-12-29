@@ -308,7 +308,7 @@ public interface IUsbCards : IAsyncDisposable
 
 Words:
 - `unlock` description, added: `Not needed for changes while the handheld is on the USB cable: call apply_change first, and ask for the code only when it says the handheld is locked.`
-- README: optional USB Function MTP under "On the handheld"; no code with the cable in and do not unplug during a copy under "Using it"; `ANBERNIC_USB` in Settings; Linux always uses Wi-Fi.
+- README: optional USB Function MTP under "On the handheld"; no code with the cable in, do not unplug during a copy, and keep Idle Sleep off during a large one (untested) under "Using it"; `ANBERNIC_USB` in Settings; Linux always uses Wi-Fi.
 
 - [ ] **Step 1: Write the failing test** in `HostTests`:
 
