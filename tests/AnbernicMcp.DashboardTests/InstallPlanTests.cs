@@ -229,6 +229,20 @@ public class InstallPlanTests(DashboardFixture dashboard) : IAsyncLifetime
     }
 
     [Fact]
+    public async Task A_link_to_nothing_is_a_missing_file()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "Making a link needs extra rights on Windows.");
+        await Card("/mnt/mmc/ROMS/PS/x.chd");
+        var link = Path.Combine(_pc, "gone.chd");
+        File.CreateSymbolicLink(link, Path.Combine(_pc, "moved-away.chd"));
+
+        var error = await Fails(Plan([link]));
+
+        Assert.Equal(ErrorKind.NotFound, error.Kind);
+        Assert.Contains($"There is no file {link}", error.Message);
+    }
+
+    [Fact]
     public async Task A_track_goes_to_the_card_as_the_cue_spells_it()
     {
         await Card("/mnt/mmc/ROMS/PS/x.chd");
