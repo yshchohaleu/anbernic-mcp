@@ -4,6 +4,7 @@ using AnbernicMcp.Changes;
 using AnbernicMcp.Dashboard;
 using AnbernicMcp.Device;
 using AnbernicMcp.Games;
+using AnbernicMcp.Reading;
 
 namespace AnbernicMcp.DashboardTests;
 
@@ -20,12 +21,13 @@ public class InstallPlanTests(DashboardFixture dashboard) : IAsyncLifetime
     {
         await dashboard.ResetCardsAsync();
         _client = await dashboard.UnlockedClientAsync();
-        var layout = new CardLayout(_client);
+        var layout = new CardLayout();
+        var cards = new DashboardReaders(_client);
         var writer = new DeviceWriter(
-            _client, new BackupStore(Path.Combine(_pc, "backups"), _client, TimeProvider.System));
-        _planner = new InstallPlanner(_client, layout, new Catalogues(_client, layout),
-            new BiosInspector(_client, layout), writer,
-            new PendingChanges(TimeProvider.System, new DashboardRoute(writer)));
+            _client, new BackupStore(Path.Combine(_pc, "backups"), TimeProvider.System));
+        _planner = new InstallPlanner(cards, layout, new Catalogues(_client, layout),
+            new BiosInspector(layout), writer,
+            new PendingChanges(TimeProvider.System, new DashboardRoute(writer), cards));
     }
 
     public async ValueTask DisposeAsync()

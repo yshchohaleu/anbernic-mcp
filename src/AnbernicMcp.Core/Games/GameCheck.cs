@@ -1,5 +1,5 @@
-using AnbernicMcp.Dashboard;
 using AnbernicMcp.Device;
+using AnbernicMcp.Reading;
 
 namespace AnbernicMcp.Games;
 
@@ -14,7 +14,7 @@ public sealed record GameReport(
 
 /// <summary>What is known about getting one game onto this handheld.</summary>
 public sealed class GameCheck(
-    DashboardClient client, DeviceState state, CardLayout layout,
+    ICardReaders readers, DeviceState state, CardLayout layout,
     Catalogues catalogues, BiosInspector bios, PortCatalogue portCatalogue)
 {
     private const int MaxPorts = 20;
@@ -28,10 +28,11 @@ public sealed class GameCheck(
         var status = await state.ReadAsync(ct);
         var free = new Dictionary<string, long>();
         var installed = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var card in await layout.GetCardsAsync(ct))
+        await using var reader = await readers.OpenAsync(ct);
+        foreach (var card in await layout.GetCardsAsync(reader, ct))
         {
-            if (await client.BrowseAsync(DevicePath.Of(card), ct) is { } top) free[card] = top.FreeBytes;
-            if (await client.BrowseAsync(DevicePath.Of(card, "ROMS/Ports"), ct) is { } scripts)
+            if (await reader.BrowseAsync(DevicePath.Of(card), ct) is { } top) free[card] = top.FreeBytes;
+            if (await reader.BrowseAsync(DevicePath.Of(card, "ROMS/Ports"), ct) is { } scripts)
                 installed.UnionWith(scripts.Items.Where(item => !item.IsDirectory).Select(item => item.Name));
         }
 
@@ -44,7 +45,7 @@ public sealed class GameCheck(
             var cores = await catalogues.CoresAsync(ct);
             if (cores.Find(system) is { } found)
                 report = new SystemReport(found.Name, found.DefaultCore, found.DefaultNeedsBios,
-                    await bios.CheckAsync(found, ct));
+                    await bios.CheckAsync(reader, found, ct));
             else
                 systemNote = $"The handheld has no system called '{system}'. It knows: " +
                              string.Join(", ", cores.Systems.Select(known => known.Name)) + ".";
@@ -52,7 +53,7 @@ public sealed class GameCheck(
 
         try
         {
-            var list = await portCatalogue.GetAsync(ct);
+            var list = await portCatalogue.GetAsync(reader, ct);
             var matches = list.Ports
                 .Where(port => Simplify(port.Title).Contains(wanted, StringComparison.Ordinal))
                 .OrderBy(port => port.Title, StringComparer.OrdinalIgnoreCase)

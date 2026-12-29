@@ -1,12 +1,19 @@
 using System.Net.Http.Headers;
-using System.Security.Cryptography;
 using AnbernicMcp.Device;
 
 namespace AnbernicMcp.Dashboard;
 
 public sealed record FileEntry(string Name, bool IsDirectory, bool IsLink, long Bytes, DateTimeOffset Modified);
 
-public sealed record Listing(bool Protected, long TotalBytes, long FreeBytes, IReadOnlyList<FileEntry> Items);
+public sealed record Listing(bool Protected, long TotalBytes, long FreeBytes, IReadOnlyList<FileEntry> Items)
+{
+    /// <summary>The entry a path in this folder names. Cards ignore letter case, so this does too on a card.</summary>
+    public FileEntry? Find(DevicePath path) =>
+        Items.FirstOrDefault(item => item.Name == path.Name)
+        ?? (path.IsCard
+            ? Items.FirstOrDefault(item => item.Name.Equals(path.Name, StringComparison.OrdinalIgnoreCase))
+            : null);
+}
 
 internal sealed record SpaceReply(long Total, long Free);
 
@@ -39,31 +46,10 @@ public sealed partial class DashboardClient
         ]);
     }
 
-    /// <summary>One file or folder, or null. Cards ignore letter case, so this does too on a card.</summary>
-    public async Task<FileEntry?> FindAsync(DevicePath path, CancellationToken ct)
-    {
-        if (path.Parent is not { } parent) return null;
-        if (await BrowseAsync(parent, ct) is not { } listing) return null;
-
-        return listing.Items.FirstOrDefault(item => item.Name == path.Name)
-            ?? (path.IsCard
-                ? listing.Items.FirstOrDefault(item => item.Name.Equals(path.Name, StringComparison.OrdinalIgnoreCase))
-                : null);
-    }
-
     /// <summary>Downloads a whole file, reporting the bytes received so far.</summary>
     public Task DownloadAsync(
         DevicePath file, Stream destination, CancellationToken ct, IProgress<long>? received = null) =>
         ReceiveAsync(file, range: null, destination, ct, received);
-
-    /// <summary>The SHA-256 of a file on the handheld, read without holding the file in memory.</summary>
-    public async Task<byte[]> Sha256Async(DevicePath file, CancellationToken ct)
-    {
-        using var hash = SHA256.Create();
-        await using (var sink = new CryptoStream(Stream.Null, hash, CryptoStreamMode.Write, leaveOpen: true))
-            await DownloadAsync(file, sink, ct);
-        return hash.Hash!;
-    }
 
     public Task<byte[]> ReadStartAsync(DevicePath file, int maxBytes, CancellationToken ct) =>
         ReadRangeAsync(file, new RangeHeaderValue(0, maxBytes - 1), ct);

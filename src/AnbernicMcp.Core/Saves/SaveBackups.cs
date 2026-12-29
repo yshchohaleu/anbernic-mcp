@@ -4,6 +4,7 @@ using AnbernicMcp.Changes;
 using AnbernicMcp.Dashboard;
 using AnbernicMcp.Device;
 using AnbernicMcp.Games;
+using AnbernicMcp.Reading;
 
 namespace AnbernicMcp.Saves;
 
@@ -15,7 +16,7 @@ public sealed record BackupInfo(string Name, DateTimeOffset CreatedAt, int Files
 
 /// <summary>Copies of the handheld's saves, kept on the PC.</summary>
 public sealed class SaveBackups(
-    DashboardClient client, CardLayout layout, DeviceState state, BackupStore backups,
+    ICardReaders readers, CardLayout layout, DeviceState state, BackupStore backups,
     PendingChanges changes, TimeProvider time)
 {
     private const string Manifest = "manifest.json";
@@ -33,11 +34,12 @@ public sealed class SaveBackups(
     {
         var running = (await state.ReadAsync(ct)).Content is not null;
 
+        await using var reader = await readers.OpenAsync(ct);
         var found = new List<(DevicePath Path, FileEntry Entry)>();
         foreach (var (location, folder) in Saved)
         {
-            var at = await layout.LocateAsync(location, ct);
-            await WalkAsync(folder.Length == 0 ? at : at.Combine(folder), found, ct);
+            var at = await layout.LocateAsync(reader, location, ct);
+            await WalkAsync(reader, folder.Length == 0 ? at : at.Combine(folder), found, ct);
         }
 
         var name = NewName();
@@ -49,7 +51,7 @@ public sealed class SaveBackups(
         var files = new List<BackupFile>();
         foreach (var (path, entry) in found)
         {
-            await backups.KeepAsync(path, work, ct);
+            await backups.KeepAsync(reader, path, work, ct);
 
             var copy = BackupStore.PathIn(work, path);
             await using (var content = File.OpenRead(copy))
@@ -89,6 +91,7 @@ public sealed class SaveBackups(
                 ? $"The backup '{backup}' holds no saves."
                 : $"Nothing in the backup '{backup}' is under '{prefix}'.");
 
+        await using var reader = await readers.OpenAsync(ct);
         var differing = new List<Restored>();
         var skipped = new List<string>();
         var cards = new Dictionary<string, string>();
@@ -97,7 +100,7 @@ public sealed class SaveBackups(
         {
             var location = Location(file);
             if (!cards.TryGetValue(location, out var card))
-                cards[location] = card = (await layout.LocateAsync(location, ct)).Root;
+                cards[location] = card = (await layout.LocateAsync(reader, location, ct)).Root;
 
             var destination = DevicePath.Of(card, file.Path);
             if (file.Path.Split('/').Any(segment => segment.StartsWith('.')))
@@ -111,12 +114,12 @@ public sealed class SaveBackups(
 
             var parent = destination.Parent!;
             if (!listings.TryGetValue(parent.ToString(), out var listing))
-                listings[parent.ToString()] = listing = await client.BrowseAsync(parent, ct);
+                listings[parent.ToString()] = listing = await reader.BrowseAsync(parent, ct);
             var there = listing?.Items.FirstOrDefault(item =>
                 item.Name.Equals(destination.Name, StringComparison.OrdinalIgnoreCase));
             if (there is not null) destination = parent.Combine(there.Name);
 
-            if (there is not null && there.Bytes == file.Bytes && await SameAsync(destination, file.Sha256, ct))
+            if (there is not null && there.Bytes == file.Bytes && await SameAsync(reader, destination, file.Sha256, ct))
                 continue;
 
             differing.Add(new Restored(file, copy, destination, there));
@@ -145,11 +148,11 @@ public sealed class SaveBackups(
         details.AddRange(skipped);
 
         // Run before anything is copied, and again once it has all arrived: a game may have been started meanwhile.
-        async Task Unchanged(CancellationToken token)
+        async Task Unchanged(ICardReader current, CancellationToken token)
         {
             foreach (var file in differing)
             {
-                var now = await client.FindAsync(file.Destination, token);
+                var now = await current.FindAsync(file.Destination, token);
                 if (now?.Bytes != file.There?.Bytes || now?.Modified != file.There?.Modified)
                     throw new AnbernicException(ErrorKind.Refused,
                         $"{file.Destination} has changed since the restore was planned. Plan it again.");
@@ -163,13 +166,14 @@ public sealed class SaveBackups(
             summary,
             details,
             [.. differing.Select(file => file.Destination)],
-            verify: Unchanged,
+            reader.OverUsb,
+            verify: (context, token) => Unchanged(context.Reader, token),
             apply: async (context, token) =>
             {
                 await context.Writer.StagedAsync(context.ChangeId,
                     [.. differing.Select(file => new WriteItem(
                         file.Destination, file.Saved.Bytes, CopyStage.Data, () => File.OpenRead(file.Copy)))],
-                    Unchanged, context.Progress, token);
+                    again => Unchanged(context.Reader, again), context.Progress, token);
                 return "Restored: " + string.Join(", ", differing.Select(file => file.Destination.ToString())) + ".";
             },
             ct: ct);
@@ -208,8 +212,8 @@ public sealed class SaveBackups(
             $"The backup copy of {file.Path} is missing or damaged, so nothing will be restored from it.");
     }
 
-    private async Task<bool> SameAsync(DevicePath file, string sha256, CancellationToken ct) =>
-        Convert.ToHexStringLower(await client.Sha256Async(file, ct)).Equals(sha256, StringComparison.OrdinalIgnoreCase);
+    private static async Task<bool> SameAsync(ICardReader reader, DevicePath file, string sha256, CancellationToken ct) =>
+        Convert.ToHexStringLower(await reader.Sha256Async(file, ct)).Equals(sha256, StringComparison.OrdinalIgnoreCase);
 
     private string Local(DateTimeOffset moment) =>
         TimeZoneInfo.ConvertTime(moment, time.LocalTimeZone).ToString("yyyy-MM-dd HH:mm");
@@ -261,16 +265,17 @@ public sealed class SaveBackups(
         return name;
     }
 
-    private async Task WalkAsync(DevicePath folder, List<(DevicePath, FileEntry)> found, CancellationToken ct)
+    private static async Task WalkAsync(
+        ICardReader reader, DevicePath folder, List<(DevicePath, FileEntry)> found, CancellationToken ct)
     {
-        if (await client.BrowseAsync(folder, ct) is not { } listing) return;
+        if (await reader.BrowseAsync(folder, ct) is not { } listing) return;
 
         // Links are left out: they would copy what is elsewhere, or go round in a circle. So is what a cut-off
         // copy over USB left: half a save is not a save.
         foreach (var item in listing.Items.Where(item => !item.IsLink))
         {
             var path = folder.Combine(item.Name);
-            if (item.IsDirectory) await WalkAsync(path, found, ct);
+            if (item.IsDirectory) await WalkAsync(reader, path, found, ct);
             else if (!PartFile.Is(item.Name)) found.Add((path, item));
         }
     }

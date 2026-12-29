@@ -1,6 +1,7 @@
 using System.Text;
 using AnbernicMcp.Dashboard;
 using AnbernicMcp.Device;
+using AnbernicMcp.Reading;
 
 namespace AnbernicMcp.DashboardTests;
 
@@ -65,15 +66,16 @@ public class DeviceStateTests(DashboardFixture dashboard) : IAsyncLifetime
     [Fact]
     public async Task Location_prefers_sd2_when_it_has_the_folder()
     {
-        var layout = new CardLayout(_client);
+        var layout = new CardLayout();
+        var reader = new DashboardReader(_client);
 
-        Assert.Equal(["mmc", "sdcard"], await layout.GetCardsAsync(Ct));
-        Assert.Equal("mmc/MUOS/save", (await layout.LocateAsync("save", Ct)).ToString());
+        Assert.Equal(["mmc", "sdcard"], await layout.GetCardsAsync(reader, Ct));
+        Assert.Equal("mmc/MUOS/save", (await layout.LocateAsync(reader, "save", Ct)).ToString());
 
         var bytes = Encoding.UTF8.GetBytes("x");
         await _client.UploadAsync(DevicePath.Of("sdcard", "MUOS/save/file/a.srm"),
             new MemoryStream(bytes), bytes.Length, null, Ct);
 
-        Assert.Equal("sdcard/MUOS/save", (await layout.LocateAsync("save", Ct)).ToString());
+        Assert.Equal("sdcard/MUOS/save", (await layout.LocateAsync(reader, "save", Ct)).ToString());
     }
 }

@@ -2,6 +2,7 @@ using System.Security.Cryptography;
 using System.Text;
 using AnbernicMcp.Device;
 using AnbernicMcp.Games;
+using AnbernicMcp.Reading;
 
 namespace AnbernicMcp.DashboardTests;
 
@@ -23,9 +24,9 @@ public class GameCheckTests(DashboardFixture dashboard) : IAsyncLifetime
     {
         await dashboard.ResetCardsAsync();
         var client = await dashboard.UnlockedClientAsync();
-        var layout = new CardLayout(client);
-        _check = new GameCheck(client, new DeviceState(client, TimeProvider.System), layout,
-            new Catalogues(client, layout), new BiosInspector(client, layout), new PortCatalogue(client, new NoInternet()));
+        var layout = new CardLayout();
+        _check = new GameCheck(new DashboardReaders(client), new DeviceState(client, TimeProvider.System), layout,
+            new Catalogues(client, layout), new BiosInspector(layout), new PortCatalogue(new NoInternet()));
     }
 
     public async ValueTask DisposeAsync() => await dashboard.ResetCardsAsync();

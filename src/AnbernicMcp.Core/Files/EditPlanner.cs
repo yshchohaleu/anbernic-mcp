@@ -1,12 +1,12 @@
 using System.Text;
 using AnbernicMcp.Changes;
-using AnbernicMcp.Dashboard;
 using AnbernicMcp.Device;
+using AnbernicMcp.Reading;
 
 namespace AnbernicMcp.Files;
 
 /// <summary>Plans a change to a text file: what it will look like, shown before anything is written.</summary>
-public sealed class EditPlanner(DashboardClient client, DeviceState state, PendingChanges changes)
+public sealed class EditPlanner(ICardReaders readers, DeviceState state, PendingChanges changes)
 {
     private const int MaxBytes = 1024 * 1024;
     private static readonly byte[] ByteOrderMark = [0xEF, 0xBB, 0xBF];
@@ -16,7 +16,8 @@ public sealed class EditPlanner(DashboardClient client, DeviceState state, Pendi
         DevicePath file, IReadOnlyList<Replacement> replacements, CancellationToken ct)
     {
         file.EnsureWritable();
-        var (path, bytes) = await ReadAsync(file, ct);
+        await using var reader = await readers.OpenAsync(ct);
+        var (path, bytes) = await ReadAsync(reader, file, ct);
 
         var marked = bytes is not null && bytes.AsSpan().StartsWith(ByteOrderMark);
         var before = bytes is null ? "" : Decode(path, marked ? bytes[ByteOrderMark.Length..] : bytes);
@@ -31,9 +32,10 @@ public sealed class EditPlanner(DashboardClient client, DeviceState state, Pendi
             $"{(bytes is null ? "Create" : "Edit")} {path}: {count}",
             TextDiff.Unified(SecretMask.Mask(before), SecretMask.Mask(after)),
             [path],
-            verify: async token =>
+            reader.OverUsb,
+            verify: async (context, token) =>
             {
-                var (_, now) = await ReadAsync(path, token);
+                var (_, now) = await ReadAsync(context.Reader, path, token);
                 if (!(now is null ? bytes is null : bytes is not null && now.AsSpan().SequenceEqual(bytes)))
                     throw new AnbernicException(ErrorKind.Refused,
                         $"{path} has changed since the edit was planned. Plan it again.");
@@ -80,9 +82,10 @@ public sealed class EditPlanner(DashboardClient client, DeviceState state, Pendi
         "Change it on the handheld.");
 
     /// <summary>The file under the name it has on the card, and its bytes, or null when there is none.</summary>
-    private async Task<(DevicePath Path, byte[]? Bytes)> ReadAsync(DevicePath file, CancellationToken ct)
+    private static async Task<(DevicePath Path, byte[]? Bytes)> ReadAsync(
+        ICardReader reader, DevicePath file, CancellationToken ct)
     {
-        if (await client.FindAsync(file, ct) is not { } entry) return (file, null);
+        if (await reader.FindAsync(file, ct) is not { } entry) return (file, null);
 
         var path = file.Parent!.Combine(entry.Name);
         if (entry.IsDirectory)
@@ -91,7 +94,7 @@ public sealed class EditPlanner(DashboardClient client, DeviceState state, Pendi
             throw new AnbernicException(ErrorKind.Invalid, $"{path} is over 1 MB, too large to edit.");
 
         var content = new MemoryStream();
-        await client.DownloadAsync(path, content, ct);
+        await reader.DownloadAsync(path, content, ct);
         return (path, content.ToArray());
     }
 

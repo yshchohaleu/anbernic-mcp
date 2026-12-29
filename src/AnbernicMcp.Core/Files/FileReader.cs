@@ -1,13 +1,13 @@
 using System.Text;
-using AnbernicMcp.Dashboard;
 using AnbernicMcp.Device;
+using AnbernicMcp.Reading;
 
 namespace AnbernicMcp.Files;
 
 public sealed record TextFile(string Text, long TotalBytes, bool Truncated);
 
 /// <summary>Reads text files and log tails from the handheld, with secrets hidden.</summary>
-public sealed class FileReader(DashboardClient client)
+public sealed class FileReader(ICardReaders readers)
 {
     public const int MaxBytes = 102400;
 
@@ -16,15 +16,16 @@ public sealed class FileReader(DashboardClient client)
         if (tailLines < 1)
             throw new AnbernicException(ErrorKind.Invalid, "tail_lines must be 1 or more.");
 
-        var entry = await client.FindAsync(file, ct)
+        await using var reader = await readers.OpenAsync(ct);
+        var entry = await reader.FindAsync(file, ct)
             ?? throw new AnbernicException(ErrorKind.NotFound, $"There is no file {file} on the handheld.");
         if (entry.IsDirectory)
             throw new AnbernicException(ErrorKind.Invalid, $"{file} is a folder. Use list_files.");
 
         var truncated = entry.Bytes > MaxBytes;
         var bytes = tailLines is null
-            ? await client.ReadStartAsync(file, MaxBytes, ct)
-            : await client.ReadTailAsync(file, MaxBytes, ct);
+            ? await reader.ReadStartAsync(file, MaxBytes, ct)
+            : await reader.ReadTailAsync(file, MaxBytes, ct);
 
         if (bytes.Contains((byte)0))
             throw new AnbernicException(ErrorKind.Invalid, $"{file} is not a text file.");

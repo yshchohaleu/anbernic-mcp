@@ -3,6 +3,7 @@ using AnbernicMcp.Dashboard;
 using AnbernicMcp.Device;
 using AnbernicMcp.Files;
 using AnbernicMcp.Games;
+using AnbernicMcp.Reading;
 using AnbernicMcp.Removal;
 using AnbernicMcp.Saves;
 using AnbernicMcp.Screen;
@@ -21,17 +22,15 @@ public static class Registration
         .AddSingleton<CardLayout>()
         .AddSingleton<ScreenCapture>()
         .AddSingleton<FileReader>()
+        .AddSingleton<ICardReaders, DashboardReaders>()
         .AddSingleton<IChangeRouter, DashboardRoute>()
         .AddSingleton<PendingChanges>()
-        .AddSingleton(services => new BackupStore(
-            settings.BackupDir,
-            services.GetRequiredService<DashboardClient>(),
-            services.GetRequiredService<TimeProvider>()))
+        .AddSingleton(services => new BackupStore(settings.BackupDir, services.GetRequiredService<TimeProvider>()))
         .AddSingleton<DeviceWriter>()
         .AddSingleton<EditPlanner>()
         .AddSingleton<Catalogues>()
         .AddSingleton<BiosInspector>()
-        .AddSingleton(services => new PortCatalogue(services.GetRequiredService<DashboardClient>()))
+        .AddSingleton(_ => new PortCatalogue())
         .AddSingleton<GameCheck>()
         .AddSingleton<InstallPlanner>()
         .AddSingleton<SaveBackups>()

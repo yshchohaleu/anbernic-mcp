@@ -1,7 +1,7 @@
 using System.ComponentModel;
-using AnbernicMcp.Dashboard;
 using AnbernicMcp.Device;
 using AnbernicMcp.Files;
+using AnbernicMcp.Reading;
 using AnbernicMcp.Removal;
 using ModelContextProtocol.Server;
 
@@ -9,7 +9,7 @@ namespace AnbernicMcp.Tools;
 
 [McpServerToolType]
 internal sealed class FileTools(
-    DashboardClient client, FileReader reader, EditPlanner editor, RemovalPlanner remover)
+    ICardReaders readers, FileReader reader, EditPlanner editor, RemovalPlanner remover)
 {
     private const int MaxItems = 500;
 
@@ -21,7 +21,8 @@ internal sealed class FileTools(
         CancellationToken cancellationToken = default) => ToolRunner.RunAsync(async () =>
     {
         var folder = DevicePath.Of(root, path);
-        var listing = await client.BrowseAsync(folder, cancellationToken)
+        await using var cards = await readers.OpenAsync(cancellationToken);
+        var listing = await cards.BrowseAsync(folder, cancellationToken)
             ?? throw new AnbernicException(ErrorKind.NotFound, $"There is no folder {folder} on the handheld.");
 
         var items = listing.Items

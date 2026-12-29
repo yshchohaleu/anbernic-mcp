@@ -3,6 +3,7 @@ using System.Text;
 using AnbernicMcp.Changes;
 using AnbernicMcp.Dashboard;
 using AnbernicMcp.Device;
+using AnbernicMcp.Reading;
 using AnbernicMcp.Saves;
 
 namespace AnbernicMcp.DashboardTests;
@@ -38,9 +39,10 @@ public class BackupTests(DashboardFixture dashboard) : IAsyncLifetime
     {
         client ??= _client;
         time ??= TimeProvider.System;
-        var store = new BackupStore(_pc, client, time);
-        return new SaveBackups(client, new CardLayout(client), new DeviceState(client, time), store,
-            new PendingChanges(time, new DashboardRoute(new DeviceWriter(client, store))), time);
+        var store = new BackupStore(_pc, time);
+        var cards = new DashboardReaders(client);
+        return new SaveBackups(cards, new CardLayout(), new DeviceState(client, time), store,
+            new PendingChanges(time, new DashboardRoute(new DeviceWriter(client, store)), cards), time);
     }
 
     private Task Card(string path, string text) => dashboard.WriteFileAsync(path, Encoding.UTF8.GetBytes(text));

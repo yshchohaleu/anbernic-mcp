@@ -1,5 +1,4 @@
 using AnbernicMcp.Changes;
-using AnbernicMcp.Dashboard;
 using AnbernicMcp.Device;
 
 namespace AnbernicMcp.Tests;
@@ -8,17 +7,13 @@ public sealed class BackupStoreTests : IDisposable
 {
     private readonly string _folder = Directory.CreateTempSubdirectory("anbernic-store").FullName;
 
-    // Never called: nothing here reads the handheld.
-    private readonly DashboardClient _client = new(new Uri("http://127.0.0.1:1"));
-
     public void Dispose()
     {
-        _client.Dispose();
         Directory.Delete(_folder, recursive: true);
     }
 
     private BackupStore Store(string folder, Func<long?>? freeBytes = null) =>
-        new(folder, _client, TimeProvider.System, freeBytes);
+        new(folder, TimeProvider.System, freeBytes);
 
     [Fact]
     public void Names_that_clash_on_the_PC_get_their_own_copies()

@@ -4,6 +4,7 @@ using AnbernicMcp.Dashboard;
 using AnbernicMcp.Device;
 using AnbernicMcp.Files;
 using AnbernicMcp.Games;
+using AnbernicMcp.Reading;
 using AnbernicMcp.Saves;
 
 namespace AnbernicMcp.DashboardTests;
@@ -26,9 +27,9 @@ public class PartFileTests(DashboardFixture dashboard) : IAsyncLifetime
     {
         await dashboard.ResetCardsAsync();
         _client = await dashboard.UnlockedClientAsync();
-        _store = new BackupStore(Path.Combine(_pc, "backups"), _client, TimeProvider.System);
+        _store = new BackupStore(Path.Combine(_pc, "backups"), TimeProvider.System);
         _writer = new DeviceWriter(_client, _store);
-        _changes = new PendingChanges(TimeProvider.System, new DashboardRoute(_writer));
+        _changes = new PendingChanges(TimeProvider.System, new DashboardRoute(_writer), new DashboardReaders(_client));
     }
 
     public async ValueTask DisposeAsync()
@@ -51,9 +52,9 @@ public class PartFileTests(DashboardFixture dashboard) : IAsyncLifetime
         await Card($"/mnt/mmc/ROMS/PS/{Part}", "cut");
         var disc = Path.Combine(_pc, "d1.chd");
         await File.WriteAllTextAsync(disc, "first disc", Ct);
-        var layout = new CardLayout(_client);
-        var planner = new InstallPlanner(_client, layout, new Catalogues(_client, layout),
-            new BiosInspector(_client, layout), _writer, _changes);
+        var layout = new CardLayout();
+        var planner = new InstallPlanner(new DashboardReaders(_client), layout, new Catalogues(_client, layout),
+            new BiosInspector(layout), _writer, _changes);
 
         await Apply(await planner.PlanAsync(
             new InstallRequest("PS1", "Crash", [disc], "mmc", null, false, []), Ct));
@@ -69,7 +70,8 @@ public class PartFileTests(DashboardFixture dashboard) : IAsyncLifetime
         await Card($"{folder}/example.ini", "a = 1\n");
         await Card($"{folder}/{Part}", "cut");
         await Card($"{folder}/.keep.part", "not ours");
-        var planner = new EditPlanner(_client, new DeviceState(_client, TimeProvider.System), _changes);
+        var planner = new EditPlanner(
+            new DashboardReaders(_client), new DeviceState(_client, TimeProvider.System), _changes);
 
         await Apply(await planner.PlanAsync(
             DevicePath.Of("mmc", "MUOS/pickles/settings/example.ini"), [new Replacement("a = 1", "a = 2")], Ct));
@@ -85,7 +87,8 @@ public class PartFileTests(DashboardFixture dashboard) : IAsyncLifetime
         await Card($"/mnt/mmc/ROMS/PS/{Part}", "cut");
         await Card($"/mnt/mmc/ROMS/GBA/{Part}", "elsewhere");
 
-        var size = await _writer.LeftoverBytesAsync("mmc", [DevicePath.Of("mmc", "ROMS/PS")], Ct);
+        var size = await _writer.LeftoverBytesAsync(
+            new DashboardReader(_client), "mmc", [DevicePath.Of("mmc", "ROMS/PS")], Ct);
 
         Assert.Equal(3, size);
     }
@@ -95,7 +98,8 @@ public class PartFileTests(DashboardFixture dashboard) : IAsyncLifetime
     {
         await Card("/mnt/mmc/MUOS/save/file/a.srm", "save a");
         await Card($"/mnt/mmc/MUOS/save/file/{Part}", "cut");
-        var saves = new SaveBackups(_client, new CardLayout(_client), new DeviceState(_client, TimeProvider.System),
+        var saves = new SaveBackups(
+            new DashboardReaders(_client), new CardLayout(), new DeviceState(_client, TimeProvider.System),
             _store, _changes, TimeProvider.System);
 
         var backup = await saves.CreateAsync(null, Ct);

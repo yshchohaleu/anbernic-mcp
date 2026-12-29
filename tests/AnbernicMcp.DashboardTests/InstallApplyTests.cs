@@ -3,6 +3,7 @@ using AnbernicMcp.Changes;
 using AnbernicMcp.Dashboard;
 using AnbernicMcp.Device;
 using AnbernicMcp.Games;
+using AnbernicMcp.Reading;
 
 namespace AnbernicMcp.DashboardTests;
 
@@ -31,11 +32,13 @@ public class InstallApplyTests(DashboardFixture dashboard) : IAsyncLifetime
 
     private Server ServerFor(DashboardClient client)
     {
-        var layout = new CardLayout(client);
-        var backups = new BackupStore(Path.Combine(_pc, "backups"), client, TimeProvider.System);
-        var changes = new PendingChanges(TimeProvider.System, new DashboardRoute(new DeviceWriter(client, backups)));
-        return new Server(changes, new InstallPlanner(client, layout, new Catalogues(client, layout),
-            new BiosInspector(client, layout), new DeviceWriter(client, backups), changes));
+        var layout = new CardLayout();
+        var cards = new DashboardReaders(client);
+        var backups = new BackupStore(Path.Combine(_pc, "backups"), TimeProvider.System);
+        var changes = new PendingChanges(
+            TimeProvider.System, new DashboardRoute(new DeviceWriter(client, backups)), cards);
+        return new Server(changes, new InstallPlanner(cards, layout, new Catalogues(client, layout),
+            new BiosInspector(layout), new DeviceWriter(client, backups), changes));
     }
 
     private string Pc(string name, string text)

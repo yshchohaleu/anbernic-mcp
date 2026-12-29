@@ -2,6 +2,7 @@ using System.Text;
 using AnbernicMcp.Changes;
 using AnbernicMcp.Dashboard;
 using AnbernicMcp.Device;
+using AnbernicMcp.Reading;
 using AnbernicMcp.Removal;
 
 namespace AnbernicMcp.DashboardTests;
@@ -41,10 +42,12 @@ public class RemovalTests(DashboardFixture dashboard) : IAsyncLifetime
     private (RemovalPlanner, PendingChanges) Build(
         DashboardClient client, Func<long?>? freeBytes = null, TimeSpan? renewEvery = null)
     {
-        var store = new BackupStore(_pc, client, TimeProvider.System, freeBytes);
-        var changes = new PendingChanges(TimeProvider.System, new DashboardRoute(new DeviceWriter(client, store)));
+        var store = new BackupStore(_pc, TimeProvider.System, freeBytes);
+        var cards = new DashboardReaders(client);
+        var changes = new PendingChanges(
+            TimeProvider.System, new DashboardRoute(new DeviceWriter(client, store)), cards);
         var state = new DeviceState(client, TimeProvider.System);
-        return (new RemovalPlanner(client, state, store, changes, renewEvery), changes);
+        return (new RemovalPlanner(cards, state, store, changes, renewEvery), changes);
     }
 
     private Task Card(string path, string text) =>

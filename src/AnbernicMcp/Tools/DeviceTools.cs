@@ -2,6 +2,7 @@ using System.ComponentModel;
 using System.Text.Json;
 using AnbernicMcp.Dashboard;
 using AnbernicMcp.Device;
+using AnbernicMcp.Reading;
 using AnbernicMcp.Screen;
 using ModelContextProtocol.Protocol;
 using ModelContextProtocol.Server;
@@ -9,7 +10,8 @@ using ModelContextProtocol.Server;
 namespace AnbernicMcp.Tools;
 
 [McpServerToolType]
-internal sealed class DeviceTools(DashboardClient client, DeviceState state, CardLayout layout, ScreenCapture screen)
+internal sealed class DeviceTools(
+    DashboardClient client, DeviceState state, CardLayout layout, ScreenCapture screen, ICardReaders readers)
 {
     [McpServerTool(Name = "device_status", ReadOnly = true)]
     [Description("The handheld's battery, storage, temperature, memory, versions, what is running now, " +
@@ -19,10 +21,11 @@ internal sealed class DeviceTools(DashboardClient client, DeviceState state, Car
         var auth = await client.GetAuthAsync(cancellationToken);
         var status = await state.ReadAsync(cancellationToken);
         var detail = await state.ReadDetailAsync(cancellationToken);
-        var cards = await layout.GetCardsAsync(cancellationToken);
-        var saves = await layout.LocateAsync("save", cancellationToken);
-        var pickles = await layout.LocateAsync("pickles", cancellationToken);
-        var bios = await layout.LocateAsync("bios", cancellationToken);
+        await using var reader = await readers.OpenAsync(cancellationToken);
+        var cards = await layout.GetCardsAsync(reader, cancellationToken);
+        var saves = await layout.LocateAsync(reader, "save", cancellationToken);
+        var pickles = await layout.LocateAsync(reader, "pickles", cancellationToken);
+        var bios = await layout.LocateAsync(reader, "bios", cancellationToken);
 
         var warnings = new List<string>();
         if (!auth.Required)

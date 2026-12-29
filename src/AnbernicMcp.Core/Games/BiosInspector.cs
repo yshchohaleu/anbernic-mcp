@@ -1,6 +1,6 @@
 using System.Security.Cryptography;
-using AnbernicMcp.Dashboard;
 using AnbernicMcp.Device;
+using AnbernicMcp.Reading;
 
 namespace AnbernicMcp.Games;
 
@@ -9,7 +9,7 @@ public enum BiosState { Correct, WrongHash, Missing, PresentNoHash }
 public sealed record BiosResult(string File, BiosState State);
 
 /// <summary>Compares the BIOS files on the card with the list the handheld keeps. It never blocks anything.</summary>
-public sealed class BiosInspector(DashboardClient client, CardLayout layout)
+public sealed class BiosInspector(CardLayout layout)
 {
     public static BiosState Judge(string? expectedMd5, string? actualMd5) =>
         actualMd5 is null ? BiosState.Missing :
@@ -17,9 +17,9 @@ public sealed class BiosInspector(DashboardClient client, CardLayout layout)
         string.Equals(expectedMd5, actualMd5, StringComparison.OrdinalIgnoreCase) ? BiosState.Correct :
         BiosState.WrongHash;
 
-    public async Task<IReadOnlyList<BiosResult>> CheckAsync(SystemInfo system, CancellationToken ct)
+    public async Task<IReadOnlyList<BiosResult>> CheckAsync(ICardReader reader, SystemInfo system, CancellationToken ct)
     {
-        var folder = await layout.LocateAsync("bios", ct);
+        var folder = await layout.LocateAsync(reader, "bios", ct);
         var results = new List<BiosResult>();
 
         // A file can be listed several times with different hashes; any one of them makes it correct.
@@ -27,13 +27,13 @@ public sealed class BiosInspector(DashboardClient client, CardLayout layout)
         {
             var path = folder.Combine(listed.Key);
             string? actual = null;
-            if (await client.FindAsync(path, ct) is { IsDirectory: false } entry)
+            if (await reader.FindAsync(path, ct) is { IsDirectory: false } entry)
             {
                 actual = "";
                 if (listed.Any(bios => bios.Md5 is not null))
                 {
                     var content = new MemoryStream();
-                    await client.DownloadAsync(path.Parent!.Combine(entry.Name), content, ct);
+                    await reader.DownloadAsync(path.Parent!.Combine(entry.Name), content, ct);
                     actual = Convert.ToHexStringLower(MD5.HashData(content.ToArray()));
                 }
             }

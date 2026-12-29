@@ -2,6 +2,7 @@ using System.Text;
 using AnbernicMcp.Changes;
 using AnbernicMcp.Dashboard;
 using AnbernicMcp.Device;
+using AnbernicMcp.Reading;
 using AnbernicMcp.Saves;
 
 namespace AnbernicMcp.DashboardTests;
@@ -33,9 +34,11 @@ public class RestoreTests(DashboardFixture dashboard) : IAsyncLifetime
     {
         await dashboard.ResetCardsAsync();
         _client = await dashboard.UnlockedClientAsync();
-        var store = new BackupStore(_pc, _client, new December20th());
-        _changes = new PendingChanges(TimeProvider.System, new DashboardRoute(new DeviceWriter(_client, store)));
-        _saves = new SaveBackups(_client, new CardLayout(_client), new DeviceState(_client, TimeProvider.System),
+        var store = new BackupStore(_pc, new December20th());
+        var cards = new DashboardReaders(_client);
+        _changes = new PendingChanges(
+            TimeProvider.System, new DashboardRoute(new DeviceWriter(_client, store)), cards);
+        _saves = new SaveBackups(cards, new CardLayout(), new DeviceState(_client, TimeProvider.System),
             store, _changes, new December20th());
 
         await Card(A, "save a");
@@ -229,9 +232,11 @@ public class RestoreTests(DashboardFixture dashboard) : IAsyncLifetime
             await Task.Delay(TimeSpan.FromSeconds(2.5), Ct);
         }));
         await client.UnlockAsync(await dashboard.CurrentCodeAsync(), Ct);
-        var store = new BackupStore(_pc, client, new December20th());
-        var changes = new PendingChanges(TimeProvider.System, new DashboardRoute(new DeviceWriter(client, store)));
-        var saves = new SaveBackups(client, new CardLayout(client), new DeviceState(client, TimeProvider.System),
+        var store = new BackupStore(_pc, new December20th());
+        var cards = new DashboardReaders(client);
+        var changes = new PendingChanges(
+            TimeProvider.System, new DashboardRoute(new DeviceWriter(client, store)), cards);
+        var saves = new SaveBackups(cards, new CardLayout(), new DeviceState(client, TimeProvider.System),
             store, changes, new December20th());
         var change = await saves.PlanRestoreAsync(_backup, null, Ct);
 

@@ -3,12 +3,16 @@ using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
 using AnbernicMcp.Device;
+using AnbernicMcp.Reading;
 
 namespace AnbernicMcp.Changes;
 
 public sealed record TransferProgress(long Done, long Total, string Message);
 
-public sealed record ApplyContext(string ChangeId, IProgress<TransferProgress>? Progress, IChangeWriter Writer);
+/// <summary>What a change is checked and made with: how it is written, and a reader of the kind it was planned with.
+/// </summary>
+public sealed record ApplyContext(
+    string ChangeId, IProgress<TransferProgress>? Progress, IChangeWriter Writer, ICardReader Reader, bool OverUsb);
 
 public sealed record PlannedChange(string Id, string Summary, IReadOnlyList<string> Details, DateTimeOffset ExpiresAt);
 
@@ -16,7 +20,7 @@ public sealed record PlannedChange(string Id, string Summary, IReadOnlyList<stri
 /// The changes that have been planned and shown but not made. Making one is the only way anything is written to
 /// the handheld, and it needs the same summary back, so that what is approved is what was planned.
 /// </summary>
-public sealed class PendingChanges(TimeProvider time, IChangeRouter router)
+public sealed class PendingChanges(TimeProvider time, IChangeRouter router, ICardReaders readers)
 {
     private const int SummaryLength = 200;
     private static readonly TimeSpan Lifetime = TimeSpan.FromMinutes(15);
@@ -27,27 +31,31 @@ public sealed class PendingChanges(TimeProvider time, IChangeRouter router)
     private sealed class Entry(
         PlannedChange change,
         IReadOnlyList<DevicePath> footprint,
-        Func<CancellationToken, Task> verify,
+        bool readOverUsb,
+        Func<ApplyContext, CancellationToken, Task> verify,
         Func<ApplyContext, CancellationToken, Task<string>> apply)
     {
         public PlannedChange Change { get; } = change;
         public IReadOnlyList<DevicePath> Footprint { get; } = footprint;
-        public Func<CancellationToken, Task> Verify { get; } = verify;
+        public bool ReadOverUsb { get; } = readOverUsb;
+        public Func<ApplyContext, CancellationToken, Task> Verify { get; } = verify;
         public Func<ApplyContext, CancellationToken, Task<string>> Apply { get; } = apply;
         public bool Used { get; set; }
     }
 
     /// <param name="footprint">Every path the change writes or removes.</param>
+    /// <param name="readOverUsb">Whether the plan was read over the cable.</param>
     public async Task<PlannedChange> AddAsync(
         string summary,
         IReadOnlyList<string> details,
         IReadOnlyList<DevicePath> footprint,
-        Func<CancellationToken, Task> verify,
+        bool readOverUsb,
+        Func<ApplyContext, CancellationToken, Task> verify,
         Func<ApplyContext, CancellationToken, Task<string>> apply,
         CancellationToken ct)
     {
         // Only to say what to expect: the way is chosen again when the change is applied.
-        var route = await router.ChooseAsync(footprint, ct);
+        var route = await router.ChooseAsync(footprint, readOverUsb, ct);
         await route.Writer.DisposeAsync();
         var expected = route.OverUsb
             ? "expected way: USB cable, no code needed"
@@ -55,7 +63,7 @@ public sealed class PendingChanges(TimeProvider time, IChangeRouter router)
 
         var id = RandomNumberGenerator.GetHexString(12, lowercase: true);
         var change = new PlannedChange(id, Clamp(summary), [.. details, expected], time.GetUtcNow() + Lifetime);
-        _changes[id] = new Entry(change, footprint, verify, apply);
+        _changes[id] = new Entry(change, footprint, readOverUsb, verify, apply);
         return change;
     }
 
@@ -80,7 +88,7 @@ public sealed class PendingChanges(TimeProvider time, IChangeRouter router)
                 throw new AnbernicException(ErrorKind.Refused,
                     "This change has already been applied. Plan it again if something is still missing.");
 
-            var route = await router.ChooseAsync(entry.Footprint, ct);
+            var route = await router.ChooseAsync(entry.Footprint, entry.ReadOverUsb, ct);
             await using var writer = route.Writer;
             var why = route.WhyNotUsb is { } reason ? $" Not over USB: {reason}." : "";
             try
@@ -92,13 +100,15 @@ public sealed class PendingChanges(TimeProvider time, IChangeRouter router)
                 throw Saying(e, why);
             }
 
-            await entry.Verify(ct);
+            await using var reader = await readers.OpenAsync(entry.ReadOverUsb, ct);
+            var context = new ApplyContext(changeId, progress, writer, reader, route.OverUsb);
+            await entry.Verify(context, ct);
 
             // From here on the handheld may have been written to, so the same plan is never run again.
             entry.Used = true;
             try
             {
-                var result = await entry.Apply(new ApplyContext(changeId, progress, writer), ct);
+                var result = await entry.Apply(context, ct);
                 return result + (route.OverUsb ? " Done over the USB cable." : " Done over Wi-Fi.") + why;
             }
             catch (AnbernicException e) when (route.OverUsb)

@@ -1,6 +1,7 @@
 using System.Text;
 using AnbernicMcp.Device;
 using AnbernicMcp.Files;
+using AnbernicMcp.Reading;
 
 namespace AnbernicMcp.DashboardTests;
 
@@ -16,7 +17,7 @@ public class FileReaderTests(DashboardFixture dashboard) : IAsyncLifetime
     public async ValueTask InitializeAsync()
     {
         await dashboard.ResetCardsAsync();
-        _reader = new FileReader(await dashboard.UnlockedClientAsync());
+        _reader = new FileReader(new DashboardReaders(await dashboard.UnlockedClientAsync()));
     }
 
     public ValueTask DisposeAsync() => ValueTask.CompletedTask;

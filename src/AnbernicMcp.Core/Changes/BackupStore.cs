@@ -1,11 +1,10 @@
-using AnbernicMcp.Dashboard;
 using AnbernicMcp.Device;
+using AnbernicMcp.Reading;
 
 namespace AnbernicMcp.Changes;
 
 /// <summary>Copies of device files, kept on the PC.</summary>
-public sealed class BackupStore(
-    string backupDir, DashboardClient client, TimeProvider time, Func<long?>? freeBytes = null)
+public sealed class BackupStore(string backupDir, TimeProvider time, Func<long?>? freeBytes = null)
 {
     private const string Partial = ".partial";
 
@@ -58,18 +57,18 @@ public sealed class BackupStore(
     }
 
     /// <summary>Copies a device file to <c>folder/root/path</c> on the PC.</summary>
-    public Task KeepAsync(DevicePath file, string folder, CancellationToken ct) =>
-        KeepAsAsync(file, PathIn(folder, file), ct);
+    public Task KeepAsync(ICardReader reader, DevicePath file, string folder, CancellationToken ct) =>
+        KeepAsAsync(reader, file, PathIn(folder, file), ct);
 
     /// <summary>Copies a device file to a chosen file on the PC, saying how many bytes have arrived.</summary>
     public async Task KeepAsAsync(
-        DevicePath file, string target, CancellationToken ct, IProgress<long>? received = null)
+        ICardReader reader, DevicePath file, string target, CancellationToken ct, IProgress<long>? received = null)
     {
         Directory.CreateDirectory(Path.GetDirectoryName(target)!);
 
         var partial = target + Partial;
         await using (var copy = File.Create(partial))
-            await client.DownloadAsync(file, copy, ct, received);
+            await reader.DownloadAsync(file, copy, ct, received);
         File.Move(partial, target, overwrite: true);
     }
 

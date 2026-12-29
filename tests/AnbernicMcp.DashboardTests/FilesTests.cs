@@ -3,6 +3,7 @@ using System.Text;
 using AnbernicMcp.Changes;
 using AnbernicMcp.Dashboard;
 using AnbernicMcp.Device;
+using AnbernicMcp.Reading;
 
 namespace AnbernicMcp.DashboardTests;
 
@@ -12,6 +13,8 @@ public class FilesTests(DashboardFixture dashboard) : IAsyncLifetime
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
     private DashboardClient _client = null!;
+
+    private DashboardReader Reader => new(_client);
 
     public async ValueTask InitializeAsync()
     {
@@ -35,7 +38,7 @@ public class FilesTests(DashboardFixture dashboard) : IAsyncLifetime
 
         await _client.UploadAsync(path, new MemoryStream(bytes), bytes.Length, null, Ct);
 
-        Assert.Equal(bytes.Length, (await _client.FindAsync(path, Ct))!.Bytes);
+        Assert.Equal(bytes.Length, (await Reader.FindAsync(path, Ct))!.Bytes);
         var copy = new MemoryStream();
         await _client.DownloadAsync(path, copy, Ct);
         Assert.Equal(bytes, copy.ToArray());
@@ -61,8 +64,8 @@ public class FilesTests(DashboardFixture dashboard) : IAsyncLifetime
             var target = Path.Combine(folder, "deep", "a (2).bin");
             var received = new List<long>();
 
-            await new BackupStore(folder, _client, TimeProvider.System)
-                .KeepAsAsync(file, target, Ct, new Reports(received));
+            await new BackupStore(folder, TimeProvider.System)
+                .KeepAsAsync(Reader, file, target, Ct, new Reports(received));
 
             Assert.Equal(bytes, await File.ReadAllBytesAsync(target, Ct));
             Assert.Equal(bytes.Length, received[^1]);
@@ -103,7 +106,7 @@ public class FilesTests(DashboardFixture dashboard) : IAsyncLifetime
     {
         await Upload(DevicePath.Of("mmc", "MUOS/bios/scph101.bin"), "bios");
 
-        var found = await _client.FindAsync(DevicePath.Of("mmc", "MUOS/bios/SCPH101.BIN"), Ct);
+        var found = await Reader.FindAsync(DevicePath.Of("mmc", "MUOS/bios/SCPH101.BIN"), Ct);
 
         Assert.Equal("scph101.bin", found!.Name);
     }
@@ -112,7 +115,7 @@ public class FilesTests(DashboardFixture dashboard) : IAsyncLifetime
     public async Task Browse_of_a_missing_folder_is_null()
     {
         Assert.Null(await _client.BrowseAsync(DevicePath.Of("mmc", "ROMS/Nothing"), Ct));
-        Assert.Null(await _client.FindAsync(DevicePath.Of("mmc", "ROMS/Nothing/a.bin"), Ct));
+        Assert.Null(await Reader.FindAsync(DevicePath.Of("mmc", "ROMS/Nothing/a.bin"), Ct));
     }
 
     [Fact]
@@ -125,7 +128,7 @@ public class FilesTests(DashboardFixture dashboard) : IAsyncLifetime
             () => locked.UploadAsync(path, new MemoryStream([1]), 1, null, Ct));
 
         Assert.Equal(ErrorKind.NeedsUnlock, error.Kind);
-        Assert.Null(await _client.FindAsync(path, Ct));
+        Assert.Null(await Reader.FindAsync(path, Ct));
     }
 
     [Fact]
@@ -139,7 +142,7 @@ public class FilesTests(DashboardFixture dashboard) : IAsyncLifetime
         await _client.MoveAsync(from, to, Ct);
 
         Assert.Equal("new", Encoding.UTF8.GetString(await _client.ReadStartAsync(to, 100, Ct)));
-        Assert.Null(await _client.FindAsync(from, Ct));
+        Assert.Null(await Reader.FindAsync(from, Ct));
     }
 
     [Fact]
@@ -154,7 +157,7 @@ public class FilesTests(DashboardFixture dashboard) : IAsyncLifetime
         await _client.RemoveStagingAsync(DevicePath.Of("mmc", "MUOS/anbernic-staging"), Ct);
 
         Assert.Equal(ErrorKind.Refused, error.Kind);
-        Assert.NotNull(await _client.FindAsync(DevicePath.Of("mmc", "ROMS/PS/a.txt"), Ct));
+        Assert.NotNull(await Reader.FindAsync(DevicePath.Of("mmc", "ROMS/PS/a.txt"), Ct));
         Assert.Null(await _client.BrowseAsync(DevicePath.Of("mmc", "MUOS/anbernic-staging"), Ct));
     }
 
@@ -196,7 +199,7 @@ public class FilesTests(DashboardFixture dashboard) : IAsyncLifetime
         await Upload(file, "a");
 
         Assert.False(await _client.RemoveEmptyFolderAsync(folder, Ct));
-        Assert.NotNull(await _client.FindAsync(file, Ct));
+        Assert.NotNull(await Reader.FindAsync(file, Ct));
 
         await _client.RemoveFileAsync(file, Ct);
 
@@ -239,7 +242,7 @@ public class FilesTests(DashboardFixture dashboard) : IAsyncLifetime
         var error = await Assert.ThrowsAsync<AnbernicException>(() => locked.RemoveFileAsync(file, Ct));
 
         Assert.Equal(ErrorKind.NeedsUnlock, error.Kind);
-        Assert.NotNull(await _client.FindAsync(file, Ct));
+        Assert.NotNull(await Reader.FindAsync(file, Ct));
     }
 
     [Fact]

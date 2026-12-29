@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using AnbernicMcp.Dashboard;
 using AnbernicMcp.Device;
+using AnbernicMcp.Reading;
 using AnbernicMcp.Usb;
 
 namespace AnbernicMcp.Changes;
@@ -19,6 +20,8 @@ public sealed class UsbWriter(IUsbCards cards, DashboardClient client, BackupSto
     // Deleting one half-copied file has taken 146 seconds.
     private static readonly TimeSpan CleanUpTime = TimeSpan.FromMinutes(5);
 
+    private readonly DashboardReader _dashboard = new(client);
+
     public Task EnsureReadyAsync(CancellationToken ct) => Task.CompletedTask;
 
     public async Task ReplaceAsync(DevicePath file, byte[] content, CancellationToken ct)
@@ -31,11 +34,11 @@ public sealed class UsbWriter(IUsbCards cards, DashboardClient client, BackupSto
         string? copies = null;
         try
         {
-            if (await client.FindAsync(file, ct) is { } there)
+            if (await _dashboard.FindAsync(file, ct) is { } there)
             {
                 // Under the name it has on the card, which may differ in letter case.
                 old = folder.Combine(there.Name);
-                await backups.KeepAsync(old, copies = backups.NewReplacedFolder(), ct);
+                await backups.KeepAsync(_dashboard, old, copies = backups.NewReplacedFolder(), ct);
             }
 
             await RemovePartsInAsync(folder, ct);
@@ -44,7 +47,7 @@ public sealed class UsbWriter(IUsbCards cards, DashboardClient client, BackupSto
                 await cards.SendAsync(part, stream, content.Length, null, ct);
 
             // The whole contents, not only the size: an edit can keep the size, and the old file goes next.
-            if (!(await client.Sha256Async(part, ct)).AsSpan().SequenceEqual(SHA256.HashData(content)))
+            if (!(await _dashboard.Sha256Async(part, ct)).AsSpan().SequenceEqual(SHA256.HashData(content)))
                 throw new AnbernicException(ErrorKind.Refused,
                     $"{file.Name} did not arrive over USB as it was sent.");
             ct.ThrowIfCancellationRequested();
@@ -86,7 +89,7 @@ public sealed class UsbWriter(IUsbCards cards, DashboardClient client, BackupSto
         else await cards.DeleteFileAsync(file, ct);
 
         // The card is asked, not the cable: what the cable does not see it "deletes" without a word.
-        if (await client.FindAsync(file, ct) is not null)
+        if (await _dashboard.FindAsync(file, ct) is not null)
             throw new AnbernicException(ErrorKind.Unavailable,
                 $"{file} is still on the handheld: it could not be removed over USB.");
     }
@@ -99,7 +102,7 @@ public sealed class UsbWriter(IUsbCards cards, DashboardClient client, BackupSto
                 $"Refusing to remove {folder}: it is one of the card's main folders.");
 
         // Looked at over the dashboard, which shows everything that is there.
-        if (await client.BrowseAsync(folder, ct) is not { } listing)
+        if (await _dashboard.BrowseAsync(folder, ct) is not { } listing)
         {
             await client.EnsureCardThereAsync(folder.Root, ct);
             return true;
@@ -133,12 +136,12 @@ public sealed class UsbWriter(IUsbCards cards, DashboardClient client, BackupSto
             for (var index = 0; index < items.Count; index++)
             {
                 var destination = items[index].Destination;
-                if (await client.FindAsync(destination, ct) is not { } there) continue;
+                if (await _dashboard.FindAsync(destination, ct) is not { } there) continue;
 
                 // Under the name it has on the card, which may differ in letter case.
                 var old = destination.Parent!.Combine(there.Name);
                 existing[index] = old;
-                await backups.KeepAsync(old, copies ??= backups.NewReplacedFolder(), ct);
+                await backups.KeepAsync(_dashboard, old, copies ??= backups.NewReplacedFolder(), ct);
             }
 
             await beforeMoving(ct);
@@ -191,7 +194,7 @@ public sealed class UsbWriter(IUsbCards cards, DashboardClient client, BackupSto
 
     private async Task RemovePartsInAsync(DevicePath folder, CancellationToken ct)
     {
-        if (await client.BrowseAsync(folder, ct) is not { } listing) return;
+        if (await _dashboard.BrowseAsync(folder, ct) is not { } listing) return;
 
         foreach (var item in listing.Items.Where(
                      item => !item.IsDirectory && !item.IsLink && PartFile.Is(item.Name)))
@@ -203,7 +206,7 @@ public sealed class UsbWriter(IUsbCards cards, DashboardClient client, BackupSto
     private async Task RemovePartAsync(DevicePath part, CancellationToken ct)
     {
         await cards.DeleteFileAsync(part, ct);
-        if (await client.FindAsync(part, ct) is null) return;
+        if (await _dashboard.FindAsync(part, ct) is null) return;
 
         using var one = new MemoryStream(new byte[1]);
         await cards.SendAsync(part, one, 1, null, ct);
@@ -241,7 +244,7 @@ public sealed class UsbWriter(IUsbCards cards, DashboardClient client, BackupSto
             before += item.Bytes;
             meter.Report(before, message);
 
-            if ((await client.FindAsync(part, ct))?.Bytes != item.Bytes)
+            if ((await _dashboard.FindAsync(part, ct))?.Bytes != item.Bytes)
                 throw new AnbernicException(ErrorKind.Unavailable,
                     $"{item.Destination.Name} did not arrive whole over USB.");
         }
@@ -297,7 +300,7 @@ public sealed class UsbWriter(IUsbCards cards, DashboardClient client, BackupSto
     {
         try
         {
-            return await client.FindAsync(file, CancellationToken.None) is not null;
+            return await _dashboard.FindAsync(file, CancellationToken.None) is not null;
         }
         catch (AnbernicException)
         {

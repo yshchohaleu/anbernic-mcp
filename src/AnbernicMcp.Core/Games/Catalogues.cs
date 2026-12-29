@@ -2,6 +2,7 @@ using System.Text;
 using System.Text.Json;
 using AnbernicMcp.Dashboard;
 using AnbernicMcp.Device;
+using AnbernicMcp.Reading;
 
 namespace AnbernicMcp.Games;
 
@@ -11,14 +12,14 @@ public sealed class Catalogues(DashboardClient client, CardLayout layout)
     public async Task<CoreCatalogue> CoresAsync(CancellationToken ct) =>
         Read("core.json", await client.GetStringAsync("api/tools/core/core.json", ct), CoreCatalogue.Parse);
 
-    public async Task<AssignMap> AssignAsync(CancellationToken ct)
+    public async Task<AssignMap> AssignAsync(ICardReader reader, CancellationToken ct)
     {
-        var folder = await layout.LocateAsync("info/manifest", ct);
+        var folder = await layout.LocateAsync(reader, "info/manifest", ct);
         var file = folder.Combine("assign.json");
-        if (await client.FindAsync(file, ct) is null) return AssignMap.From(await CoresAsync(ct));
+        if (await reader.FindAsync(file, ct) is null) return AssignMap.From(await CoresAsync(ct));
 
         var content = new MemoryStream();
-        await client.DownloadAsync(file, content, ct);
+        await reader.DownloadAsync(file, content, ct);
         return Read("assign.json", Encoding.UTF8.GetString(content.ToArray()).TrimStart('\uFEFF'), AssignMap.Parse);
     }
 

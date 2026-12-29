@@ -1,7 +1,7 @@
 using System.Text;
 using System.Text.Json;
-using AnbernicMcp.Dashboard;
 using AnbernicMcp.Device;
+using AnbernicMcp.Reading;
 
 namespace AnbernicMcp.Games;
 
@@ -10,7 +10,7 @@ public sealed record CataloguePort(string Name, string Title, IReadOnlyList<stri
 public sealed record PortList(string Source, DateTimeOffset AsOf, IReadOnlyList<CataloguePort> Ports);
 
 /// <summary>PortMaster's list of ports: the copy on the card, or else the current one from GitHub.</summary>
-public sealed class PortCatalogue(DashboardClient client, HttpMessageHandler? internet = null)
+public sealed class PortCatalogue(HttpMessageHandler? internet = null)
 {
     private const string GitHubList =
         "https://github.com/PortsMaster/PortMaster-New/releases/latest/download/ports.json";
@@ -22,9 +22,9 @@ public sealed class PortCatalogue(DashboardClient client, HttpMessageHandler? in
         Timeout = GitHubTimeout,
     };
 
-    public async Task<PortList> GetAsync(CancellationToken ct) =>
-        await FromCardAsync(".cache.json", ct)
-        ?? await FromCardAsync(".source.json", ct)
+    public async Task<PortList> GetAsync(ICardReader reader, CancellationToken ct) =>
+        await FromCardAsync(reader, ".cache.json", ct)
+        ?? await FromCardAsync(reader, ".source.json", ct)
         ?? await FromGitHubAsync(ct);
 
     public static IReadOnlyList<CataloguePort> Parse(string json)
@@ -55,10 +55,10 @@ public sealed class PortCatalogue(DashboardClient client, HttpMessageHandler? in
         ];
     }
 
-    private async Task<PortList?> FromCardAsync(string suffix, CancellationToken ct)
+    private static async Task<PortList?> FromCardAsync(ICardReader reader, string suffix, CancellationToken ct)
     {
         var folder = DevicePath.Of("mmc", "MUOS/PortMaster/config");
-        if (await client.BrowseAsync(folder, ct) is not { } listing) return null;
+        if (await reader.BrowseAsync(folder, ct) is not { } listing) return null;
 
         var ports = new Dictionary<string, CataloguePort>();
         DateTimeOffset? asOf = null;
@@ -67,7 +67,7 @@ public sealed class PortCatalogue(DashboardClient client, HttpMessageHandler? in
                      .OrderByDescending(item => item.Modified))
         {
             var content = new MemoryStream();
-            await client.DownloadAsync(folder.Combine(file.Name), content, ct);
+            await reader.DownloadAsync(folder.Combine(file.Name), content, ct);
             try
             {
                 foreach (var port in Parse(Encoding.UTF8.GetString(content.ToArray()).TrimStart('\uFEFF')))

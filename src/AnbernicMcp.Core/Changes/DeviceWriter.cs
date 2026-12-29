@@ -2,6 +2,7 @@ using System.Diagnostics;
 using AnbernicMcp.Dashboard;
 using AnbernicMcp.Device;
 using AnbernicMcp.Games;
+using AnbernicMcp.Reading;
 
 namespace AnbernicMcp.Changes;
 
@@ -14,6 +15,9 @@ public sealed class DeviceWriter(DashboardClient client, BackupStore backups) : 
     private const string Staging = "MUOS/anbernic-staging";
     private const int MaxStagedName = 100;
     private static readonly TimeSpan CleanUpTime = TimeSpan.FromSeconds(10);
+
+    // What is written over the dashboard is looked at over it too.
+    private readonly DashboardReader _dashboard = new(client);
 
     public Task EnsureReadyAsync(CancellationToken ct) => client.EnsureUnlockedAsync(ct);
 
@@ -30,11 +34,11 @@ public sealed class DeviceWriter(DashboardClient client, BackupStore backups) : 
         try
         {
             await RemovePartFilesAsync([file.Parent!], ct);
-            if (await client.FindAsync(file, ct) is { } existing)
+            if (await _dashboard.FindAsync(file, ct) is { } existing)
             {
                 // Under the name it has on the card, which may differ in letter case.
                 file = file.Parent!.Combine(existing.Name);
-                await backups.KeepAsync(file, backups.NewReplacedFolder(), ct);
+                await backups.KeepAsync(_dashboard, file, backups.NewReplacedFolder(), ct);
             }
         }
         catch (Exception e) when (e is AnbernicException or IOException or UnauthorizedAccessException)
@@ -68,8 +72,8 @@ public sealed class DeviceWriter(DashboardClient client, BackupStore backups) : 
 
             string? folder = null;
             foreach (var item in items)
-                if (await client.FindAsync(item.Destination, ct) is not null)
-                    await backups.KeepAsync(item.Destination, folder ??= backups.NewReplacedFolder(), ct);
+                if (await _dashboard.FindAsync(item.Destination, ct) is not null)
+                    await backups.KeepAsync(_dashboard, item.Destination, folder ??= backups.NewReplacedFolder(), ct);
 
             await beforeMoving(ct);
             ct.ThrowIfCancellationRequested();
@@ -93,33 +97,35 @@ public sealed class DeviceWriter(DashboardClient client, BackupStore backups) : 
     }
 
     /// <summary>The size of what cut-off copies left on a card, which a copy into these folders removes.</summary>
-    public async Task<long> LeftoverBytesAsync(string card, IEnumerable<DevicePath> folders, CancellationToken ct)
+    public async Task<long> LeftoverBytesAsync(
+        ICardReader reader, string card, IEnumerable<DevicePath> folders, CancellationToken ct)
     {
-        var total = await SizeAsync(DevicePath.Of(card, Staging), ct);
+        var total = await SizeAsync(reader, DevicePath.Of(card, Staging), ct);
         foreach (var folder in folders.Where(folder => folder.Root == card).Distinct())
-            total += (await PartFilesAsync(folder, ct)).Sum(part => part.Bytes);
+            total += (await PartFilesAsync(reader, folder, ct)).Sum(part => part.Bytes);
         return total;
     }
 
-    private async Task<IEnumerable<FileEntry>> PartFilesAsync(DevicePath folder, CancellationToken ct) =>
-        (await client.BrowseAsync(folder, ct))?.Items
+    private static async Task<IEnumerable<FileEntry>> PartFilesAsync(
+        ICardReader reader, DevicePath folder, CancellationToken ct) =>
+        (await reader.BrowseAsync(folder, ct))?.Items
             .Where(item => !item.IsDirectory && !item.IsLink && PartFile.Is(item.Name)) ?? [];
 
     // What a copy over USB left when it was cut off. Only cards are ever written that way.
     private async Task RemovePartFilesAsync(IEnumerable<DevicePath> folders, CancellationToken ct)
     {
         foreach (var folder in folders.Where(folder => folder.IsCard).Distinct())
-            foreach (var part in await PartFilesAsync(folder, ct))
+            foreach (var part in await PartFilesAsync(_dashboard, folder, ct))
                 await client.RemoveFileAsync(folder.Combine(part.Name), ct);
     }
 
-    private async Task<long> SizeAsync(DevicePath folder, CancellationToken ct)
+    private static async Task<long> SizeAsync(ICardReader reader, DevicePath folder, CancellationToken ct)
     {
-        if (await client.BrowseAsync(folder, ct) is not { } listing) return 0;
+        if (await reader.BrowseAsync(folder, ct) is not { } listing) return 0;
 
         long total = 0;
         foreach (var item in listing.Items.Where(item => !item.IsLink))
-            total += item.IsDirectory ? await SizeAsync(folder.Combine(item.Name), ct) : item.Bytes;
+            total += item.IsDirectory ? await SizeAsync(reader, folder.Combine(item.Name), ct) : item.Bytes;
         return total;
     }
 

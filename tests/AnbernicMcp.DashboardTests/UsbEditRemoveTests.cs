@@ -3,6 +3,7 @@ using AnbernicMcp.Changes;
 using AnbernicMcp.Dashboard;
 using AnbernicMcp.Device;
 using AnbernicMcp.Files;
+using AnbernicMcp.Reading;
 using AnbernicMcp.Removal;
 
 namespace AnbernicMcp.DashboardTests;
@@ -20,7 +21,8 @@ public class UsbEditRemoveTests(DashboardFixture dashboard) : IAsyncLifetime
     /// <summary>Every change over the cable.</summary>
     private sealed class Cable(ContainerUsb usb, DashboardClient client, BackupStore store) : IChangeRouter
     {
-        public async Task<Route> ChooseAsync(IReadOnlyList<DevicePath> footprint, CancellationToken ct) =>
+        public async Task<Route> ChooseAsync(
+            IReadOnlyList<DevicePath> footprint, bool readOverUsb, CancellationToken ct) =>
             new(new UsbWriter((await usb.OpenAsync(ct))!, client, store), OverUsb: true, WhyNotUsb: null);
     }
 
@@ -34,8 +36,9 @@ public class UsbEditRemoveTests(DashboardFixture dashboard) : IAsyncLifetime
     public async ValueTask InitializeAsync()
     {
         await dashboard.ResetCardsAsync();
-        _store = new BackupStore(_pc, _client, TimeProvider.System);
-        _changes = new PendingChanges(TimeProvider.System, new Cable(_usb, _client, _store));
+        _store = new BackupStore(_pc, TimeProvider.System);
+        _changes = new PendingChanges(
+            TimeProvider.System, new Cable(_usb, _client, _store), new DashboardReaders(_client));
         await Card($"{Ps}/x.chd", "x");
     }
 
@@ -61,10 +64,11 @@ public class UsbEditRemoveTests(DashboardFixture dashboard) : IAsyncLifetime
 
     private Task<string> Apply(PlannedChange change) => _changes.ApplyAsync(change.Id, change.Summary, null, Ct);
 
-    private EditPlanner Editor() => new(_client, new DeviceState(_client, TimeProvider.System), _changes);
+    private EditPlanner Editor() =>
+        new(new DashboardReaders(_client), new DeviceState(_client, TimeProvider.System), _changes);
 
     private RemovalPlanner Remover() =>
-        new(_client, new DeviceState(_client, TimeProvider.System), _store, _changes);
+        new(new DashboardReaders(_client), new DeviceState(_client, TimeProvider.System), _store, _changes);
 
     private string Replaced() => Assert.Single(Directory.GetDirectories(Path.Combine(_pc, "replaced")));
 

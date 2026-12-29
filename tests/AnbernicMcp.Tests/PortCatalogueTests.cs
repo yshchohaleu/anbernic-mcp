@@ -1,6 +1,7 @@
 using System.Net;
 using AnbernicMcp.Dashboard;
 using AnbernicMcp.Games;
+using AnbernicMcp.Reading;
 
 namespace AnbernicMcp.Tests;
 
@@ -45,7 +46,8 @@ public class PortCatalogueTests
             Content = new StringContent("""{"ports":{"a.zip":{"attr":{"title":"A","runtime":"mono.squashfs"},"items":["A.sh"]}}}"""),
         });
 
-        var list = await new PortCatalogue(client, internet).GetAsync(TestContext.Current.CancellationToken);
+        var list = await new PortCatalogue(internet)
+            .GetAsync(new DashboardReader(client), TestContext.Current.CancellationToken);
 
         var request = Assert.Single(internet.Requests);
         Assert.Equal("https://github.com/PortsMaster/PortMaster-New/releases/latest/download/ports.json",
@@ -62,7 +64,8 @@ public class PortCatalogueTests
         var internet = new Answers(_ => throw new HttpRequestException("no network"));
 
         var error = await Assert.ThrowsAsync<AnbernicException>(
-            () => new PortCatalogue(client, internet).GetAsync(TestContext.Current.CancellationToken));
+            () => new PortCatalogue(internet)
+                .GetAsync(new DashboardReader(client), TestContext.Current.CancellationToken));
 
         Assert.Equal(ErrorKind.Unavailable, error.Kind);
     }

@@ -1,6 +1,7 @@
 using AnbernicMcp.Changes;
 using AnbernicMcp.Dashboard;
 using AnbernicMcp.Device;
+using AnbernicMcp.Reading;
 
 namespace AnbernicMcp.Removal;
 
@@ -9,7 +10,7 @@ namespace AnbernicMcp.Removal;
 /// unless told not to, then removes it.
 /// </summary>
 public sealed class RemovalPlanner(
-    DashboardClient client, DeviceState state, BackupStore backups, PendingChanges changes,
+    ICardReaders readers, DeviceState state, BackupStore backups, PendingChanges changes,
     TimeSpan? renewEvery = null)
 {
     private const int MaxListed = 500;
@@ -27,7 +28,8 @@ public sealed class RemovalPlanner(
         string card, IReadOnlyList<string> paths, bool keepCopy, CancellationToken ct)
     {
         string[] asked = [.. paths];
-        var selected = await SelectAsync(card, asked, ct);
+        await using var reader = await readers.OpenAsync(ct);
+        var selected = await SelectAsync(reader, card, asked, ct);
 
         var total = selected.Files.Where(file => !file.IsLink).Sum(file => file.Bytes);
         if (keepCopy && backups.FreeBytes() is { } free && total > free)
@@ -42,7 +44,7 @@ public sealed class RemovalPlanner(
             string.Join(", ", selected.Named.Select(path => path.Relative));
 
         // Run before anything is copied or removed: the card may have changed, or a game may have been started.
-        async Task Unchanged(CancellationToken token)
+        async Task Unchanged(ICardReader cards, CancellationToken token)
         {
             await state.EnsureInMenusAsync(token);
 
@@ -50,7 +52,7 @@ public sealed class RemovalPlanner(
             Selection now;
             try
             {
-                now = await SelectAsync(card, asked, token);
+                now = await SelectAsync(cards, card, asked, token);
             }
             catch (AnbernicException e) when (e.Kind == ErrorKind.NotFound)
             {
@@ -65,16 +67,17 @@ public sealed class RemovalPlanner(
             summary,
             Details(selected, keepCopy),
             [.. selected.Files.Select(file => file.Path), .. selected.Folders],
-            verify: Unchanged,
-            apply: (context, token) =>
-                RemoveAsync(context.Writer, card, selected, keepCopy, Unchanged, context.Progress, token),
+            reader.OverUsb,
+            verify: (context, token) => Unchanged(context.Reader, token),
+            apply: (context, token) => RemoveAsync(context, card, selected, keepCopy, Unchanged, token),
             ct: ct);
     }
 
     private async Task<string> RemoveAsync(
-        IChangeWriter writer, string card, Selection selected, bool keepCopy, Func<CancellationToken, Task> unchanged,
-        IProgress<TransferProgress>? progress, CancellationToken ct)
+        ApplyContext context, string card, Selection selected, bool keepCopy,
+        Func<ICardReader, CancellationToken, Task> unchanged, CancellationToken ct)
     {
+        var (writer, reader, progress) = (context.Writer, context.Reader, context.Progress);
         string? copies = null;
         if (keepCopy)
         {
@@ -82,11 +85,11 @@ public sealed class RemovalPlanner(
             try
             {
                 copies = backups.NewRemovedFolder();
-                await StayingReadyAsync(writer, () => CopyAsync(selected.Files, copies, progress, ct), ct);
+                await StayingReadyAsync(writer, () => CopyAsync(reader, selected.Files, copies, progress, ct), ct);
                 complete = true;
 
                 // Copying can take minutes: the card, the game or the session may not be what they were.
-                await unchanged(ct);
+                await unchanged(reader, ct);
                 await writer.EnsureReadyAsync(ct);
                 ct.ThrowIfCancellationRequested();
             }
@@ -132,7 +135,7 @@ public sealed class RemovalPlanner(
                 if (file.Path.Parent != listed)
                 {
                     listed = file.Path.Parent!;
-                    there = await client.BrowseAsync(listed, CancellationToken.None);
+                    there = await reader.BrowseAsync(listed, CancellationToken.None);
                 }
 
                 if (HasChanged(file, there)) changed.Add(file.Path);
@@ -228,7 +231,8 @@ public sealed class RemovalPlanner(
     }
 
     private async Task CopyAsync(
-        IReadOnlyList<Item> files, string folder, IProgress<TransferProgress>? progress, CancellationToken ct)
+        ICardReader reader, IReadOnlyList<Item> files, string folder, IProgress<TransferProgress>? progress,
+        CancellationToken ct)
     {
         var copied = files.Where(file => !file.IsLink).ToList();
         var targets = BackupStore.PathsIn(folder, [.. copied.Select(file => file.Path)]);
@@ -239,7 +243,7 @@ public sealed class RemovalPlanner(
             var file = copied[index];
             var message = $"Copying {file.Path.Name} to this PC ({index + 1} of {copied.Count})";
             var offset = before;
-            await backups.KeepAsAsync(file.Path, targets[index], ct,
+            await backups.KeepAsAsync(reader, file.Path, targets[index], ct,
                 new DeviceWriter.Forward(received => meter.Report(offset + received, message)));
 
             if (new FileInfo(targets[index]).Length != file.Bytes)
@@ -284,7 +288,8 @@ public sealed class RemovalPlanner(
         return lines;
     }
 
-    private async Task<Selection> SelectAsync(string card, IReadOnlyList<string> paths, CancellationToken ct)
+    private static async Task<Selection> SelectAsync(
+        ICardReader reader, string card, IReadOnlyList<string> paths, CancellationToken ct)
     {
         if (paths.Count == 0)
             throw new AnbernicException(ErrorKind.Invalid, "Name at least one file or folder.");
@@ -300,7 +305,7 @@ public sealed class RemovalPlanner(
             var wanted = DevicePath.Of(card, given.TrimEnd('/'));
             wanted.EnsureRemovable();
 
-            var (path, entry) = await ResolveAsync(wanted, listings, ct);
+            var (path, entry) = await ResolveAsync(reader, wanted, listings, ct);
             if (!named.Contains(path)) named.Add(path);
 
             if (entry.IsDirectory && !entry.IsLink)
@@ -310,7 +315,7 @@ public sealed class RemovalPlanner(
                         $"Refusing to remove {path}: it is one of the card's main folders. Name what is inside it.");
 
                 if (!namedFolders.Contains(path)) namedFolders.Add(path);
-                await WalkAsync(path, listings, folders, files, ct);
+                await WalkAsync(reader, path, listings, folders, files, ct);
             }
             else
             {
@@ -325,8 +330,8 @@ public sealed class RemovalPlanner(
     }
 
     /// <summary>The path under the names the card has, one folder at a time, and what is there.</summary>
-    private async Task<(DevicePath Path, FileEntry Entry)> ResolveAsync(
-        DevicePath wanted, Dictionary<DevicePath, Listing?> listings, CancellationToken ct)
+    private static async Task<(DevicePath Path, FileEntry Entry)> ResolveAsync(
+        ICardReader reader, DevicePath wanted, Dictionary<DevicePath, Listing?> listings, CancellationToken ct)
     {
         var path = DevicePath.Of(wanted.Root);
         FileEntry? entry = null;
@@ -336,7 +341,7 @@ public sealed class RemovalPlanner(
                 throw new AnbernicException(ErrorKind.Refused,
                     $"{path} is a link, so what is behind it is not removed through it.");
 
-            var items = (await ListAsync(path, listings, ct))?.Items ?? [];
+            var items = (await ListAsync(reader, path, listings, ct))?.Items ?? [];
             entry = items.FirstOrDefault(item => item.Name == name)
                 ?? items.FirstOrDefault(item => item.Name.Equals(name, StringComparison.OrdinalIgnoreCase))
                 ?? throw new AnbernicException(ErrorKind.NotFound, $"There is no {wanted} on the handheld.");
@@ -346,27 +351,27 @@ public sealed class RemovalPlanner(
         return (path, entry!);
     }
 
-    private async Task WalkAsync(
-        DevicePath folder, Dictionary<DevicePath, Listing?> listings,
+    private static async Task WalkAsync(
+        ICardReader reader, DevicePath folder, Dictionary<DevicePath, Listing?> listings,
         HashSet<DevicePath> folders, Dictionary<DevicePath, Item> files, CancellationToken ct)
     {
         folders.Add(folder);
-        if (await ListAsync(folder, listings, ct) is not { } listing) return;
+        if (await ListAsync(reader, folder, listings, ct) is not { } listing) return;
 
         foreach (var entry in listing.Items)
         {
             var path = folder.Combine(entry.Name);
             // A link is removed itself and never followed.
-            if (entry.IsDirectory && !entry.IsLink) await WalkAsync(path, listings, folders, files, ct);
+            if (entry.IsDirectory && !entry.IsLink) await WalkAsync(reader, path, listings, folders, files, ct);
             else files[path] = new Item(path, entry.IsLink, entry.Bytes, entry.Modified);
         }
     }
 
-    private async Task<Listing?> ListAsync(
-        DevicePath folder, Dictionary<DevicePath, Listing?> listings, CancellationToken ct)
+    private static async Task<Listing?> ListAsync(
+        ICardReader reader, DevicePath folder, Dictionary<DevicePath, Listing?> listings, CancellationToken ct)
     {
         if (!listings.TryGetValue(folder, out var listing))
-            listings[folder] = listing = await client.BrowseAsync(folder, ct);
+            listings[folder] = listing = await reader.BrowseAsync(folder, ct);
         return listing;
     }
 

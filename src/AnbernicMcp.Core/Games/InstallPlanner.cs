@@ -3,6 +3,7 @@ using System.Text;
 using AnbernicMcp.Changes;
 using AnbernicMcp.Dashboard;
 using AnbernicMcp.Device;
+using AnbernicMcp.Reading;
 
 namespace AnbernicMcp.Games;
 
@@ -21,7 +22,7 @@ public sealed record InstallRequest(
 
 /// <summary>Plans putting a game on the handheld: what goes where, shown before anything is copied.</summary>
 public sealed class InstallPlanner(
-    DashboardClient client, CardLayout layout, Catalogues catalogues, BiosInspector inspector, DeviceWriter writer,
+    ICardReaders readers, CardLayout layout, Catalogues catalogues, BiosInspector inspector, DeviceWriter writer,
     PendingChanges changes)
 {
     private const int MaxTitle = 100;
@@ -52,7 +53,8 @@ public sealed class InstallPlanner(
             string.Join(", ", cores.Systems.Select(known => known.Name)) + ".");
 
         var sources = Sources(request.Files, out var discs);
-        var folder = await FolderAsync(system, cores, request.Card, request.Folder, ct);
+        await using var reader = await readers.OpenAsync(ct);
+        var folder = await FolderAsync(reader, system, cores, request.Card, request.Folder, ct);
 
         var wanted = new List<Wanted>();
         foreach (var source in sources)
@@ -72,12 +74,12 @@ public sealed class InstallPlanner(
             wanted.Add(new Wanted(folder.Combine(request.Title + ".m3u"), CopyStage.Playlist,
                 null, Encoding.UTF8.GetBytes(playlist), Bios: false));
 
-        wanted.AddRange(await BiosAsync(system, request.BiosFiles, ct));
+        wanted.AddRange(await BiosAsync(reader, system, request.BiosFiles, ct));
         CheckNamesDiffer(wanted);
 
         var listings = new Dictionary<string, Listing?>();
         for (var i = 0; i < wanted.Count; i++)
-            wanted[i] = await CompareAsync(wanted[i], request.Overwrite, listings, ct);
+            wanted[i] = await CompareAsync(reader, wanted[i], request.Overwrite, listings, ct);
 
         var copied = wanted.Where(file => file.Action != CopyAction.Skip).ToList();
         if (copied.Count == 0)
@@ -95,26 +97,27 @@ public sealed class InstallPlanner(
                 string.Join(", ", replaced.Select(file => file.Destination.ToString())) +
                 ". Pass overwrite to replace them; the old copies are kept on the PC.");
 
-        await CheckRoomAsync(copied, ct);
+        await CheckRoomAsync(reader, copied, ct);
 
         var items = wanted.Select(file => new CopyItem(
             file.Destination, file.Bytes, file.Action, file.Stage, file.Source, file.Content, file.Modified)).ToList();
 
         return await changes.AddAsync(
             Summary(request.Title, folder, copied),
-            await DetailsAsync(system, wanted, discs, ct),
+            await DetailsAsync(reader, system, wanted, discs, ct),
             [.. copied.Select(file => file.Destination)],
-            verify: async token =>
+            reader.OverUsb,
+            verify: async (context, token) =>
             {
                 CheckSources(wanted);
-                await CheckDestinationsAsync(wanted, token);
+                await CheckDestinationsAsync(context.Reader, wanted, token);
             },
             apply: async (context, token) =>
             {
                 await context.Writer.StagedAsync(context.ChangeId, [.. items.Where(item => item.Action != CopyAction.Skip)
                     .Select(item => new WriteItem(item.Destination, item.Bytes, item.Stage, () => Open(item)))],
                     // A game may be playing: only what is about to be overwritten is looked at again.
-                    again => CheckDestinationsAsync(wanted, again), context.Progress, token);
+                    again => CheckDestinationsAsync(context.Reader, wanted, again), context.Progress, token);
                 return Report(request.Title, items);
             },
             ct: ct);
@@ -179,14 +182,14 @@ public sealed class InstallPlanner(
 
     /// <summary>The folder for this system: the card where it already has the most files wins.</summary>
     private async Task<DevicePath> FolderAsync(
-        SystemInfo system, CoreCatalogue cores, string? card, string? folder, CancellationToken ct)
+        ICardReader reader, SystemInfo system, CoreCatalogue cores, string? card, string? folder, CancellationToken ct)
     {
-        var cards = await layout.GetCardsAsync(ct);
+        var cards = await layout.GetCardsAsync(reader, ct);
         if (card is not null && !cards.Contains(card))
             throw new AnbernicException(ErrorKind.NotFound,
                 $"There is no card '{card}'. The handheld has: {string.Join(", ", cards)}.");
 
-        var assign = await catalogues.AssignAsync(ct);
+        var assign = await catalogues.AssignAsync(reader, ct);
         bool Belongs(string name) => assign.SystemFor(name) is { } mapped && cores.Find(mapped)?.Name == system.Name;
 
         if (folder is not null && !Belongs(folder))
@@ -198,14 +201,14 @@ public sealed class InstallPlanner(
         var found = new List<Folder>();
         foreach (var candidate in preferred)
         {
-            if (await client.BrowseAsync(DevicePath.Of(candidate, "ROMS"), ct) is not { } roms) continue;
+            if (await reader.BrowseAsync(DevicePath.Of(candidate, "ROMS"), ct) is not { } roms) continue;
 
             var names = roms.Items.Where(item => item.IsDirectory &&
                 (folder is null ? Belongs(item.Name) : item.Name.Equals(folder, StringComparison.OrdinalIgnoreCase)));
             foreach (var item in names)
             {
                 var path = DevicePath.Of(candidate, $"ROMS/{item.Name}");
-                found.Add(new Folder(path, (await client.BrowseAsync(path, ct))?.Items.Count ?? 0));
+                found.Add(new Folder(path, (await reader.BrowseAsync(path, ct))?.Items.Count ?? 0));
             }
         }
 
@@ -221,11 +224,11 @@ public sealed class InstallPlanner(
             .Order(StringComparer.Ordinal));
 
     private async Task<IReadOnlyList<Wanted>> BiosAsync(
-        SystemInfo system, IReadOnlyList<string> files, CancellationToken ct)
+        ICardReader reader, SystemInfo system, IReadOnlyList<string> files, CancellationToken ct)
     {
         if (files.Count == 0) return [];
 
-        var folder = await layout.LocateAsync("bios", ct);
+        var folder = await layout.LocateAsync(reader, "bios", ct);
         var wanted = new List<Wanted>();
         foreach (var source in files.Select(FullPath))
         {
@@ -269,15 +272,15 @@ public sealed class InstallPlanner(
     }
 
     /// <summary>Fills in the size of a wanted file and what has to be done about the one already there.</summary>
-    private async Task<Wanted> CompareAsync(
-        Wanted file, bool overwrite, Dictionary<string, Listing?> listings, CancellationToken ct)
+    private static async Task<Wanted> CompareAsync(
+        ICardReader reader, Wanted file, bool overwrite, Dictionary<string, Listing?> listings, CancellationToken ct)
     {
         var info = file.Source is null ? null : Real(file.Source);
         var bytes = info?.Length ?? file.Content!.Length;
 
         var parent = file.Destination.Parent!;
         if (!listings.TryGetValue(parent.ToString(), out var listing))
-            listings[parent.ToString()] = listing = await client.BrowseAsync(parent, ct);
+            listings[parent.ToString()] = listing = await reader.BrowseAsync(parent, ct);
         var there = listing?.Items.FirstOrDefault(item =>
             item.Name.Equals(file.Destination.Name, StringComparison.OrdinalIgnoreCase));
 
@@ -291,7 +294,7 @@ public sealed class InstallPlanner(
             // Discs are told apart by size. A cue, a playlist or a BIOS of the right size can still be the wrong
             // one, and so can anything the person has asked to overwrite.
             compared = overwrite || file.Bios || file.Stage != CopyStage.Data;
-            if (!compared || await SameContentAsync(file, destination, ct)) action = CopyAction.Skip;
+            if (!compared || await SameContentAsync(reader, file, destination, ct)) action = CopyAction.Skip;
         }
 
         return file with
@@ -305,7 +308,8 @@ public sealed class InstallPlanner(
         };
     }
 
-    private async Task<bool> SameContentAsync(Wanted file, DevicePath there, CancellationToken ct)
+    private static async Task<bool> SameContentAsync(
+        ICardReader reader, Wanted file, DevicePath there, CancellationToken ct)
     {
         byte[] expected;
         if (file.Content is not null) expected = SHA256.HashData(file.Content);
@@ -315,19 +319,20 @@ public sealed class InstallPlanner(
             expected = await SHA256.HashDataAsync(source, ct);
         }
 
-        var actual = await client.Sha256Async(there, ct);
+        var actual = await reader.Sha256Async(there, ct);
         return actual.AsSpan().SequenceEqual(expected);
     }
 
-    private async Task CheckRoomAsync(IReadOnlyList<Wanted> copied, CancellationToken ct)
+    private async Task CheckRoomAsync(ICardReader reader, IReadOnlyList<Wanted> copied, CancellationToken ct)
     {
         foreach (var card in copied.GroupBy(file => file.Destination.Root))
         {
             var needed = card.Sum(file => file.Bytes);
-            var free = (await client.BrowseAsync(DevicePath.Of(card.Key), ct))?.FreeBytes ?? 0;
+            var free = (await reader.BrowseAsync(DevicePath.Of(card.Key), ct))?.FreeBytes ?? 0;
             // A cut-off copy's leftovers are removed before this one writes, so their room counts.
             if (needed > free)
-                free += await writer.LeftoverBytesAsync(card.Key, card.Select(file => file.Destination.Parent!), ct);
+                free += await writer.LeftoverBytesAsync(
+                    reader, card.Key, card.Select(file => file.Destination.Parent!), ct);
             if (needed > free)
                 throw new AnbernicException(ErrorKind.NoSpace,
                     $"{card.Key} has {ByteSize.Format(free)} free and {ByteSize.Format(needed)} is needed.");
@@ -344,18 +349,20 @@ public sealed class InstallPlanner(
         }
     }
 
-    private async Task CheckDestinationsAsync(IReadOnlyList<Wanted> wanted, CancellationToken ct)
+    private static async Task CheckDestinationsAsync(
+        ICardReader reader, IReadOnlyList<Wanted> wanted, CancellationToken ct)
     {
         foreach (var file in wanted)
         {
-            var now = await client.FindAsync(file.Destination, ct);
+            var now = await reader.FindAsync(file.Destination, ct);
             if (now?.Bytes != file.There?.Bytes || now?.Modified != file.There?.Modified)
                 throw Changed(file.Destination.ToString());
         }
     }
 
     private async Task<IReadOnlyList<string>> DetailsAsync(
-        SystemInfo system, IReadOnlyList<Wanted> wanted, IReadOnlyList<string> discs, CancellationToken ct)
+        ICardReader reader, SystemInfo system, IReadOnlyList<Wanted> wanted, IReadOnlyList<string> discs,
+        CancellationToken ct)
     {
         var lines = wanted.Select(file => file.Action switch
         {
@@ -371,7 +378,7 @@ public sealed class InstallPlanner(
             lines.Add("playlist: " + string.Join(", ", discs.Select(Path.GetFileName)));
 
         // How things stand now, before any BIOS file in this plan is copied.
-        lines.AddRange((await inspector.CheckAsync(system, ct)).Select(bios => $"BIOS {bios.File}: {bios.State switch
+        lines.AddRange((await inspector.CheckAsync(reader, system, ct)).Select(bios => $"BIOS {bios.File}: {bios.State switch
         {
             BiosState.Correct => "correct",
             BiosState.WrongHash => "wrong hash",

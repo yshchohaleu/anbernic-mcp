@@ -3,6 +3,7 @@ using AnbernicMcp.Changes;
 using AnbernicMcp.Dashboard;
 using AnbernicMcp.Device;
 using AnbernicMcp.Files;
+using AnbernicMcp.Reading;
 
 namespace AnbernicMcp.DashboardTests;
 
@@ -25,9 +26,10 @@ public class EditTests(DashboardFixture dashboard) : IAsyncLifetime
     {
         await dashboard.ResetCardsAsync();
         var client = await dashboard.UnlockedClientAsync();
+        var cards = new DashboardReaders(client);
         _changes = new PendingChanges(TimeProvider.System, new DashboardRoute(
-            new DeviceWriter(client, new BackupStore(_backups, client, TimeProvider.System))));
-        _planner = new EditPlanner(client, new DeviceState(client, TimeProvider.System), _changes);
+            new DeviceWriter(client, new BackupStore(_backups, TimeProvider.System))), cards);
+        _planner = new EditPlanner(cards, new DeviceState(client, TimeProvider.System), _changes);
     }
 
     public async ValueTask DisposeAsync()
@@ -229,9 +231,10 @@ public class EditTests(DashboardFixture dashboard) : IAsyncLifetime
         var notAFolder = Path.Combine(_backups, "file");
         await File.WriteAllTextAsync(notAFolder, "", Ct);
         var client = await dashboard.UnlockedClientAsync();
+        var cards = new DashboardReaders(client);
         var changes = new PendingChanges(TimeProvider.System, new DashboardRoute(
-            new DeviceWriter(client, new BackupStore(notAFolder, client, TimeProvider.System))));
-        var planner = new EditPlanner(client, new DeviceState(client, TimeProvider.System), changes);
+            new DeviceWriter(client, new BackupStore(notAFolder, TimeProvider.System))), cards);
+        var planner = new EditPlanner(cards, new DeviceState(client, TimeProvider.System), changes);
         var change = await planner.PlanAsync(SettingsPath, [new("a = 1", "a = 2")], Ct);
 
         var error = await Assert.ThrowsAsync<AnbernicException>(

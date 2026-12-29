@@ -1,5 +1,7 @@
 using AnbernicMcp.Changes;
+using AnbernicMcp.Dashboard;
 using AnbernicMcp.Device;
+using AnbernicMcp.Reading;
 
 namespace AnbernicMcp.Tests;
 
@@ -22,10 +24,12 @@ public class PendingChangesTests
         public bool Locked { get; set; }
         public int Closed { get; set; }
         public IReadOnlyList<DevicePath> Asked { get; private set; } = [];
+        public bool ReadOverUsb { get; private set; }
 
-        public Task<Route> ChooseAsync(IReadOnlyList<DevicePath> footprint, CancellationToken ct)
+        public Task<Route> ChooseAsync(IReadOnlyList<DevicePath> footprint, bool readOverUsb, CancellationToken ct)
         {
             Asked = footprint;
+            ReadOverUsb = readOverUsb;
             return Task.FromResult(new Route(new Writer(this), OverUsb, Why));
         }
     }
@@ -55,15 +59,54 @@ public class PendingChangesTests
         }
     }
 
+    private sealed class Readers : ICardReaders
+    {
+        public List<bool> Opened { get; } = [];
+        public int Closed { get; set; }
+
+        public Task<ICardReader> OpenAsync(CancellationToken ct) => throw new NotSupportedException();
+
+        public Task<ICardReader> OpenAsync(bool overUsb, CancellationToken ct)
+        {
+            Opened.Add(overUsb);
+            return Task.FromResult<ICardReader>(new Reader(this, overUsb));
+        }
+    }
+
+    private sealed class Reader(Readers readers, bool overUsb) : ICardReader
+    {
+        public bool OverUsb => overUsb;
+        public Task<IReadOnlyList<string>> CardsAsync(CancellationToken ct) => throw new NotSupportedException();
+        public Task<Listing?> BrowseAsync(DevicePath folder, CancellationToken ct) => throw new NotSupportedException();
+
+        public Task DownloadAsync(
+            DevicePath file, Stream destination, CancellationToken ct, IProgress<long>? received = null) =>
+            throw new NotSupportedException();
+
+        public Task<byte[]> ReadStartAsync(DevicePath file, int maxBytes, CancellationToken ct) =>
+            throw new NotSupportedException();
+
+        public Task<byte[]> ReadTailAsync(DevicePath file, int maxBytes, CancellationToken ct) =>
+            throw new NotSupportedException();
+
+        public ValueTask DisposeAsync()
+        {
+            readers.Closed++;
+            return ValueTask.CompletedTask;
+        }
+    }
+
     private readonly Clock _clock = new();
     private readonly List<string> _calls = [];
     private readonly Router _router = new();
 
-    private PendingChanges Changes() => new(_clock, _router);
+    private readonly Readers _readers = new();
+
+    private PendingChanges Changes() => new(_clock, _router, _readers);
 
     private Task<PlannedChange> Plan(PendingChanges changes, Func<Task>? verify = null, Func<Task>? apply = null) =>
-        changes.AddAsync("Install Crash", ["one file"], [DevicePath.Of("mmc", "a")],
-            async _ =>
+        changes.AddAsync("Install Crash", ["one file"], [DevicePath.Of("mmc", "a")], readOverUsb: false,
+            async (_, _) =>
             {
                 _calls.Add("verify");
                 if (verify is not null) await verify();
@@ -264,6 +307,38 @@ public class PendingChangesTests
 
         await Apply(changes, change);
         Assert.Equal(2, _router.Closed);
+    }
+
+    [Fact]
+    public async Task A_plan_is_checked_with_the_way_it_was_read()
+    {
+        var changes = Changes();
+        ApplyContext? verified = null, applied = null;
+        var change = await changes.AddAsync("Edit a", [], [DevicePath.Of("mmc", "a")], readOverUsb: true,
+            (context, _) =>
+            {
+                verified = context;
+                return Task.CompletedTask;
+            },
+            (context, _) =>
+            {
+                applied = context;
+                Assert.Equal(0, _readers.Closed);
+                return Task.FromResult("done");
+            },
+            Ct);
+        Assert.True(_router.ReadOverUsb);
+        Assert.Empty(_readers.Opened);
+
+        await Apply(changes, change);
+
+        Assert.True(_router.ReadOverUsb);
+        Assert.Equal([true], _readers.Opened);
+        Assert.Same(verified!.Reader, applied!.Reader);
+        Assert.True(applied.Reader.OverUsb);
+        // How it is written is the router's say, not the reader's.
+        Assert.False(applied.OverUsb);
+        Assert.Equal(1, _readers.Closed);
     }
 
     [Fact]
