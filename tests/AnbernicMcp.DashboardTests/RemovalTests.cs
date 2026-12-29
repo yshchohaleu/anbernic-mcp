@@ -446,13 +446,26 @@ public class RemovalTests(DashboardFixture dashboard) : IAsyncLifetime
     [Fact]
     public async Task A_half_copy_that_cannot_be_deleted_is_named()
     {
+        Assert.SkipWhen(!OperatingSystem.IsWindows() && Environment.IsPrivilegedProcess,
+            "Root can delete from a folder that may not be written to.");
         FileStream? held = null;
+        string? closed = null;
         var handler = new DroppingHandler(request =>
         {
             if (!IsDownload(request) || !request.RequestUri!.AbsolutePath.Contains("Disc%202")) return false;
-            // Something on the PC, such as a virus scanner, has the first copy open.
+            // Something on the PC keeps the first copy from going. On Windows a program, such as a virus scanner,
+            // has it open. Linux deletes open files, so there its folder may not be written to.
             var first = Directory.EnumerateFiles(_pc, "Disc 1.chd", SearchOption.AllDirectories).Single();
-            held = new FileStream(first, FileMode.Open, FileAccess.Read, FileShare.None);
+            if (OperatingSystem.IsWindows())
+            {
+                held = new FileStream(first, FileMode.Open, FileAccess.Read, FileShare.None);
+            }
+            else
+            {
+                closed = Path.GetDirectoryName(first)!;
+                File.SetUnixFileMode(closed, UnixFileMode.UserRead | UnixFileMode.UserExecute);
+            }
+
             return true;
         });
 
@@ -465,6 +478,8 @@ public class RemovalTests(DashboardFixture dashboard) : IAsyncLifetime
         finally
         {
             held?.Dispose();
+            if (!OperatingSystem.IsWindows() && closed is not null)
+                File.SetUnixFileMode(closed, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
         }
     }
 

@@ -189,6 +189,7 @@ public class InstallPlanTests(DashboardFixture dashboard) : IAsyncLifetime
     [Fact]
     public async Task A_file_name_too_long_for_the_card_is_refused()
     {
+        Assert.SkipUnless(OperatingSystem.IsWindows(), "Linux file systems cannot hold a name of over 255 bytes.");
         await Card("/mnt/mmc/ROMS/PS/x.chd");
 
         // 90 characters, but 270 bytes.

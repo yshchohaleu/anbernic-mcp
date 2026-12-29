@@ -176,7 +176,9 @@ public sealed class SaveBackups(
     /// <summary>The folder of a backup named as list_backups names them.</summary>
     private string BackupFolder(string name)
     {
-        if (name.Length == 0 || name is "." or ".." || name.IndexOfAny(System.IO.Path.GetInvalidFileNameChars()) >= 0 ||
+        // A backslash separates folders only on Windows, and is refused everywhere.
+        if (name.Length == 0 || name is "." or ".." || name.Contains('\\') ||
+            name.IndexOfAny(System.IO.Path.GetInvalidFileNameChars()) >= 0 ||
             name.EndsWith(Partial, StringComparison.Ordinal))
             throw new AnbernicException(ErrorKind.Invalid,
                 $"'{name}' is not a backup name. Use one from list_backups.");
