@@ -407,16 +407,16 @@ public sealed class DashboardReaders(DashboardClient client) : ICardReaders;
 - Each size, contents, gone and empty check is made over USB first, then asked of Wi-Fi with `AskAsync`. A no is treated as USB saying so. No answer sets `WifiMissed`.
 - Removing leftovers takes the part files USB lists, and those Wi-Fi lists when it answers. A part whose send failed or was cancelled is removed by name whether or not anything lists it: delete, send one byte over it, delete. No clean-up stops because Wi-Fi is silent.
 
-- [ ] **Step 1: Write the failing tests**, with a client that gets no answer unless said. Assert card contents through `DashboardFixture`.
+- [x] **Step 1: Write the failing tests**, with a client that gets no answer unless said. Assert card contents through `DashboardFixture`.
   - `Copy_edit_and_removal_work`, and each sets `WifiMissed`.
   - `A_stopped_send_is_cleared_with_no_answer`: the second send fails; no `.part` is left and the new folder is gone.
   - `Wi_Fi_dropping_during_a_removal_misreports_nothing`: the client stops answering after the first delete; the result lists every file as removed.
   - `A_folder_the_cable_lists_as_not_empty_is_kept`.
   - `Wi_Fi_seeing_more_than_the_cable_keeps_the_folder` (live client, `Lose`).
-- [ ] **Step 2: Run** `dotnet test --project tests/AnbernicMcp.DashboardTests --filter-class "*UsbOfflineWriteTests"`. Expected: fails.
-- [ ] **Step 3: Implement.**
-- [ ] **Step 4: Run** `dotnet test --project tests/AnbernicMcp.DashboardTests --filter-class "*UsbOfflineWriteTests" "*UsbCopyTests" "*UsbEditRemoveTests"`. Expected: PASS.
-- [ ] **Step 5: Commit** — `git commit -m "Check USB writes over the cable"`, by path.
+- [x] **Step 2: Run** `dotnet test --project tests/AnbernicMcp.DashboardTests --filter-class "*UsbOfflineWriteTests"`. Expected: fails.
+- [x] **Step 3: Implement.**
+- [x] **Step 4: Run** `dotnet test --project tests/AnbernicMcp.DashboardTests --filter-class "*UsbOfflineWriteTests" "*UsbCopyTests" "*UsbEditRemoveTests"`. Expected: PASS.
+- [x] **Step 5: Commit** — `git commit -m "Check USB writes over the cable"`, by path.
 
 ---
 
