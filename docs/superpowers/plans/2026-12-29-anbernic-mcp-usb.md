@@ -269,14 +269,14 @@ Needs the person: handheld awake, on Wi-Fi, USB cable in, USB Function MTP. No c
 
 **Produces:** how MediaDevices reports listings, dates (`LastWriteTime`, and its time zone), sizes (`Length`) and free space (`AvailableFreeSpace`), which Tasks 8 and 12 use. Everything written goes under `mmc/anbernic-usb-test`.
 
-- [ ] **Step 1: Check 1.** The `ROMS` folder with the most entries, over USB and over Wi-Fi: same names and sizes. Record how long each takes.
-- [ ] **Step 2: Checks 2 and 3.** One file's date on both sides, and each card's free space on both.
-- [ ] **Step 3: Check 4.** Send 10 MB of random bytes; download it on the same connection and on a new one; compare hashes. If only a new connection is right, Task 10 opens one for each check.
-- [ ] **Step 4: Check 5.** Walk both cards over Wi-Fi and count entries marked as links.
-- [ ] **Step 5: Check 6.** In a test folder, stop a send as in Task 1. List the folder over USB; delete the folder over USB; record what the dashboard then shows. Clear the half file as under Global Constraints.
-- [ ] **Step 6: Check 7.** Ask the person to play a game that saves, save, and quit. On a new connection the save is listed with the dashboard's size.
-- [ ] **Step 7: Check 8.** Ask the person to turn Wi-Fi off on the handheld. List and download over USB. Time one dashboard request until it fails. Ask them to turn Wi-Fi on.
-- [ ] **Step 8: Clean up, write the notes, commit them.** If 1, 4 or 7 failed, stop: the design goes back to the person. If another did not come out as the design expects, say what happens and ask before going on.
+- [x] **Step 1: Check 1.** The `ROMS` folder with the most entries, over USB and over Wi-Fi: same names and sizes. Record how long each takes.
+- [x] **Step 2: Checks 2 and 3.** One file's date on both sides, and each card's free space on both.
+- [x] **Step 3: Check 4.** Send 10 MB of random bytes; download it on the same connection and on a new one; compare hashes. If only a new connection is right, Task 10 opens one for each check.
+- [x] **Step 4: Check 5.** Walk both cards over Wi-Fi and count entries marked as links.
+- [x] **Step 5: Check 6.** In a test folder, stop a send as in Task 1. List the folder over USB; delete the folder over USB; record what the dashboard then shows. Clear the half file as under Global Constraints.
+- [x] **Step 6: Check 7.** Ask the person to play a game that saves, save, and quit. On a new connection the save is listed with the dashboard's size.
+- [x] **Step 7: Check 8.** Ask the person to turn Wi-Fi off on the handheld. List and download over USB. Time one dashboard request until it fails. Ask them to turn Wi-Fi on.
+- [x] **Step 8: Clean up, write the notes, commit them.** If 1, 4 or 7 failed, stop: the design goes back to the person. If another did not come out as the design expects, say what happens and ask before going on.
 
 ```bash
 git add docs/superpowers/notes/usb-handheld.md
