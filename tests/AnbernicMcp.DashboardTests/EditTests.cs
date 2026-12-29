@@ -25,9 +25,9 @@ public class EditTests(DashboardFixture dashboard) : IAsyncLifetime
     {
         await dashboard.ResetCardsAsync();
         var client = await dashboard.UnlockedClientAsync();
-        _changes = new PendingChanges(TimeProvider.System, client.EnsureUnlockedAsync);
-        _planner = new EditPlanner(client, new DeviceState(client, TimeProvider.System),
-            new DeviceWriter(client, new BackupStore(_backups, client, TimeProvider.System)), _changes);
+        _changes = new PendingChanges(TimeProvider.System, new DashboardRoute(
+            new DeviceWriter(client, new BackupStore(_backups, client, TimeProvider.System))));
+        _planner = new EditPlanner(client, new DeviceState(client, TimeProvider.System), _changes);
     }
 
     public async ValueTask DisposeAsync()
@@ -229,11 +229,13 @@ public class EditTests(DashboardFixture dashboard) : IAsyncLifetime
         var notAFolder = Path.Combine(_backups, "file");
         await File.WriteAllTextAsync(notAFolder, "", Ct);
         var client = await dashboard.UnlockedClientAsync();
-        var planner = new EditPlanner(client, new DeviceState(client, TimeProvider.System),
-            new DeviceWriter(client, new BackupStore(notAFolder, client, TimeProvider.System)), _changes);
+        var changes = new PendingChanges(TimeProvider.System, new DashboardRoute(
+            new DeviceWriter(client, new BackupStore(notAFolder, client, TimeProvider.System))));
+        var planner = new EditPlanner(client, new DeviceState(client, TimeProvider.System), changes);
         var change = await planner.PlanAsync(SettingsPath, [new("a = 1", "a = 2")], Ct);
 
-        var error = await Assert.ThrowsAsync<AnbernicException>(() => Apply(change));
+        var error = await Assert.ThrowsAsync<AnbernicException>(
+            () => changes.ApplyAsync(change.Id, change.Summary, null, Ct));
 
         Assert.Contains("Nothing on the handheld was changed", error.Message);
         Assert.Equal("a = 1\n", await Read(Settings));

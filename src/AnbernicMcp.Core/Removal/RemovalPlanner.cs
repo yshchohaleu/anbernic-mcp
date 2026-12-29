@@ -61,15 +61,18 @@ public sealed class RemovalPlanner(
                 throw Changed(card);
         }
 
-        return changes.Add(
+        return await changes.AddAsync(
             summary,
             Details(selected, keepCopy),
+            [.. selected.Files.Select(file => file.Path), .. selected.Folders],
             verify: Unchanged,
-            apply: (context, token) => RemoveAsync(card, selected, keepCopy, Unchanged, context.Progress, token));
+            apply: (context, token) =>
+                RemoveAsync(context.Writer, card, selected, keepCopy, Unchanged, context.Progress, token),
+            ct: ct);
     }
 
     private async Task<string> RemoveAsync(
-        string card, Selection selected, bool keepCopy, Func<CancellationToken, Task> unchanged,
+        IChangeWriter writer, string card, Selection selected, bool keepCopy, Func<CancellationToken, Task> unchanged,
         IProgress<TransferProgress>? progress, CancellationToken ct)
     {
         string? copies = null;
@@ -79,12 +82,12 @@ public sealed class RemovalPlanner(
             try
             {
                 copies = backups.NewRemovedFolder();
-                await StayingUnlockedAsync(() => CopyAsync(selected.Files, copies, progress, ct), ct);
+                await StayingReadyAsync(writer, () => CopyAsync(selected.Files, copies, progress, ct), ct);
                 complete = true;
 
                 // Copying can take minutes: the card, the game or the session may not be what they were.
                 await unchanged(ct);
-                await client.EnsureUnlockedAsync(ct);
+                await writer.EnsureReadyAsync(ct);
                 ct.ThrowIfCancellationRequested();
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested)
@@ -133,13 +136,13 @@ public sealed class RemovalPlanner(
                 }
 
                 if (HasChanged(file, there)) changed.Add(file.Path);
-                else await client.RemoveFileAsync(file.Path, CancellationToken.None);
+                else await writer.RemoveFileAsync(file.Path, CancellationToken.None);
                 done++;
             }
 
             foreach (var folder in deepest)
             {
-                if (!await client.RemoveEmptyFolderAsync(folder, CancellationToken.None)) kept.Add(folder);
+                if (!await writer.RemoveEmptyFolderAsync(folder, CancellationToken.None)) kept.Add(folder);
                 done++;
             }
         }
@@ -172,10 +175,10 @@ public sealed class RemovalPlanner(
 
     // Only changes and asking about the lock keep a session alive. It ends after 30 minutes without either, and
     // copying is neither.
-    private async Task StayingUnlockedAsync(Func<Task> work, CancellationToken ct)
+    private async Task StayingReadyAsync(IChangeWriter writer, Func<Task> work, CancellationToken ct)
     {
         using var finished = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        var renewing = RenewAsync(finished.Token);
+        var renewing = RenewAsync(writer, finished.Token);
         try
         {
             await work();
@@ -187,7 +190,7 @@ public sealed class RemovalPlanner(
         }
     }
 
-    private async Task RenewAsync(CancellationToken ct)
+    private async Task RenewAsync(IChangeWriter writer, CancellationToken ct)
     {
         using var timer = new PeriodicTimer(renewEvery ?? TimeSpan.FromMinutes(5));
         try
@@ -196,7 +199,7 @@ public sealed class RemovalPlanner(
             {
                 try
                 {
-                    await client.EnsureUnlockedAsync(ct);
+                    await writer.EnsureReadyAsync(ct);
                 }
                 catch (AnbernicException)
                 {

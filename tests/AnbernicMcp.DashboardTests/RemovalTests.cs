@@ -42,7 +42,7 @@ public class RemovalTests(DashboardFixture dashboard) : IAsyncLifetime
         DashboardClient client, Func<long?>? freeBytes = null, TimeSpan? renewEvery = null)
     {
         var store = new BackupStore(_pc, client, TimeProvider.System, freeBytes);
-        var changes = new PendingChanges(TimeProvider.System, client.EnsureUnlockedAsync);
+        var changes = new PendingChanges(TimeProvider.System, new DashboardRoute(new DeviceWriter(client, store)));
         var state = new DeviceState(client, TimeProvider.System);
         return (new RemovalPlanner(client, state, store, changes, renewEvery), changes);
     }
@@ -71,7 +71,7 @@ public class RemovalTests(DashboardFixture dashboard) : IAsyncLifetime
         Assert.Equal("Remove 3 files (15 B) from mmc, keeping a copy on this PC: ROMS/PS/Game", change.Summary);
         Assert.Contains("folder mmc/ROMS/PS/Game (removed once empty)", change.Details);
         Assert.Contains("remove mmc/ROMS/PS/Game/.hidden/Disc 1.chd (5 B)", change.Details);
-        Assert.Equal($"copies go under {Path.Combine(_pc, "removed")}", change.Details[^1]);
+        Assert.Equal($"copies go under {Path.Combine(_pc, "removed")}", change.Details[^2]);
         Assert.Equal("12345", await OnCard(Playlist));
     }
 
@@ -85,7 +85,7 @@ public class RemovalTests(DashboardFixture dashboard) : IAsyncLifetime
 
         Assert.StartsWith("Remove 1 file (5 B) from mmc, NO COPY KEPT: ", change.Summary);
         Assert.True(change.Summary.Length <= 200);
-        Assert.Equal("No copy is kept. This cannot be undone.", change.Details[^1]);
+        Assert.Equal("No copy is kept. This cannot be undone.", change.Details[^2]);
     }
 
     [Theory]
@@ -291,7 +291,7 @@ public class RemovalTests(DashboardFixture dashboard) : IAsyncLifetime
         var copies = Assert.Single(Directory.GetDirectories(Path.Combine(_pc, "removed")));
         var disc = Path.Combine(copies, "mmc", "ROMS", "PS", "Game", ".hidden", "Disc 1.chd");
         Assert.Equal("disc1", await File.ReadAllTextAsync(disc, Ct));
-        Assert.Equal($"Removed 3 files (15 B) from mmc. Copies are in {copies}.", result);
+        Assert.Equal($"Removed 3 files (15 B) from mmc. Copies are in {copies}. Done over Wi-Fi.", result);
         Assert.Equal((15L, 15L), (seen[^1].Done, seen[^1].Total));
     }
 
@@ -302,7 +302,7 @@ public class RemovalTests(DashboardFixture dashboard) : IAsyncLifetime
 
         Assert.Null(await Browse(Game));
         Assert.False(Directory.Exists(Path.Combine(_pc, "removed")));
-        Assert.Equal("Removed 3 files (15 B) from mmc. No copy was kept.", result);
+        Assert.Equal("Removed 3 files (15 B) from mmc. No copy was kept. Done over Wi-Fi.", result);
     }
 
     [Fact]

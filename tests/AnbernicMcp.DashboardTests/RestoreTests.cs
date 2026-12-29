@@ -34,9 +34,9 @@ public class RestoreTests(DashboardFixture dashboard) : IAsyncLifetime
         await dashboard.ResetCardsAsync();
         _client = await dashboard.UnlockedClientAsync();
         var store = new BackupStore(_pc, _client, new December20th());
-        _changes = new PendingChanges(TimeProvider.System, _client.EnsureUnlockedAsync);
+        _changes = new PendingChanges(TimeProvider.System, new DashboardRoute(new DeviceWriter(_client, store)));
         _saves = new SaveBackups(_client, new CardLayout(_client), new DeviceState(_client, TimeProvider.System),
-            store, new DeviceWriter(_client, store), _changes, new December20th());
+            store, _changes, new December20th());
 
         await Card(A, "save a");
         await Card(B, "save b");
@@ -230,9 +230,9 @@ public class RestoreTests(DashboardFixture dashboard) : IAsyncLifetime
         }));
         await client.UnlockAsync(await dashboard.CurrentCodeAsync(), Ct);
         var store = new BackupStore(_pc, client, new December20th());
-        var changes = new PendingChanges(TimeProvider.System, client.EnsureUnlockedAsync);
+        var changes = new PendingChanges(TimeProvider.System, new DashboardRoute(new DeviceWriter(client, store)));
         var saves = new SaveBackups(client, new CardLayout(client), new DeviceState(client, TimeProvider.System),
-            store, new DeviceWriter(client, store), changes, new December20th());
+            store, changes, new December20th());
         var change = await saves.PlanRestoreAsync(_backup, null, Ct);
 
         var error = await Assert.ThrowsAsync<AnbernicException>(

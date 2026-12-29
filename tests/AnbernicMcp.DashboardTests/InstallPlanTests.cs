@@ -21,10 +21,11 @@ public class InstallPlanTests(DashboardFixture dashboard) : IAsyncLifetime
         await dashboard.ResetCardsAsync();
         _client = await dashboard.UnlockedClientAsync();
         var layout = new CardLayout(_client);
+        var writer = new DeviceWriter(
+            _client, new BackupStore(Path.Combine(_pc, "backups"), _client, TimeProvider.System));
         _planner = new InstallPlanner(_client, layout, new Catalogues(_client, layout),
-            new BiosInspector(_client, layout),
-            new DeviceWriter(_client, new BackupStore(Path.Combine(_pc, "backups"), _client, TimeProvider.System)),
-            new PendingChanges(TimeProvider.System, _client.EnsureUnlockedAsync));
+            new BiosInspector(_client, layout), writer,
+            new PendingChanges(TimeProvider.System, new DashboardRoute(writer)));
     }
 
     public async ValueTask DisposeAsync()

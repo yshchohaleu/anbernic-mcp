@@ -6,7 +6,7 @@ using AnbernicMcp.Device;
 namespace AnbernicMcp.Files;
 
 /// <summary>Plans a change to a text file: what it will look like, shown before anything is written.</summary>
-public sealed class EditPlanner(DashboardClient client, DeviceState state, DeviceWriter writer, PendingChanges changes)
+public sealed class EditPlanner(DashboardClient client, DeviceState state, PendingChanges changes)
 {
     private const int MaxBytes = 1024 * 1024;
     private static readonly byte[] ByteOrderMark = [0xEF, 0xBB, 0xBF];
@@ -27,9 +27,10 @@ public sealed class EditPlanner(DashboardClient client, DeviceState state, Devic
         byte[] content = [.. marked ? ByteOrderMark : [], .. StrictUtf8.GetBytes(after)];
         var count = replacements.Count == 1 ? "1 replacement" : $"{replacements.Count} replacements";
 
-        return changes.Add(
+        return await changes.AddAsync(
             $"{(bytes is null ? "Create" : "Edit")} {path}: {count}",
             TextDiff.Unified(SecretMask.Mask(before), SecretMask.Mask(after)),
+            [path],
             verify: async token =>
             {
                 var (_, now) = await ReadAsync(path, token);
@@ -38,11 +39,12 @@ public sealed class EditPlanner(DashboardClient client, DeviceState state, Devic
                         $"{path} has changed since the edit was planned. Plan it again.");
                 await state.EnsureInMenusAsync(token);
             },
-            apply: async (_, token) =>
+            apply: async (context, token) =>
             {
-                await writer.ReplaceAsync(path, content, token);
+                await context.Writer.ReplaceAsync(path, content, token);
                 return $"Saved {path}.";
-            });
+            },
+            ct: ct);
     }
 
     /// <summary>Applies the replacements without letting them touch, or probe for, a hidden value.</summary>

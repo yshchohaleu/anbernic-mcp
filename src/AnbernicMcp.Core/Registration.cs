@@ -21,9 +21,8 @@ public static class Registration
         .AddSingleton<CardLayout>()
         .AddSingleton<ScreenCapture>()
         .AddSingleton<FileReader>()
-        .AddSingleton(services => new PendingChanges(
-            services.GetRequiredService<TimeProvider>(),
-            services.GetRequiredService<DashboardClient>().EnsureUnlockedAsync))
+        .AddSingleton<IChangeRouter, DashboardRoute>()
+        .AddSingleton<PendingChanges>()
         .AddSingleton(services => new BackupStore(
             settings.BackupDir,
             services.GetRequiredService<DashboardClient>(),

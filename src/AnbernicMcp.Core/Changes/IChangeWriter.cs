@@ -1,0 +1,27 @@
+using AnbernicMcp.Device;
+
+namespace AnbernicMcp.Changes;
+
+/// <summary>The way one change reaches the handheld. Chosen when the change is applied, and kept to its end.</summary>
+public interface IChangeWriter : IAsyncDisposable
+{
+    /// <summary>Throws when nothing can be written this way yet, as when the handheld is locked.</summary>
+    Task EnsureReadyAsync(CancellationToken ct);
+
+    /// <summary>Writes one file, keeping a copy on the PC of what it replaces.</summary>
+    Task ReplaceAsync(DevicePath file, byte[] content, CancellationToken ct);
+
+    /// <summary>Copies several files, giving none its real name until all have arrived.</summary>
+    /// <param name="beforeMoving">
+    /// Checked once everything has arrived, which can be minutes after the change was verified. Throwing stops
+    /// the copy with nothing changed.
+    /// </param>
+    Task StagedAsync(
+        string changeId, IReadOnlyList<WriteItem> items, Func<CancellationToken, Task> beforeMoving,
+        IProgress<TransferProgress>? progress, CancellationToken ct);
+
+    Task RemoveFileAsync(DevicePath file, CancellationToken ct);
+
+    /// <summary>Removes a folder only once it is empty. False when it still holds something.</summary>
+    Task<bool> RemoveEmptyFolderAsync(DevicePath folder, CancellationToken ct);
+}

@@ -100,9 +100,10 @@ public sealed class InstallPlanner(
         var items = wanted.Select(file => new CopyItem(
             file.Destination, file.Bytes, file.Action, file.Stage, file.Source, file.Content, file.Modified)).ToList();
 
-        return changes.Add(
+        return await changes.AddAsync(
             Summary(request.Title, folder, copied),
             await DetailsAsync(system, wanted, discs, ct),
+            [.. copied.Select(file => file.Destination)],
             verify: async token =>
             {
                 CheckSources(wanted);
@@ -110,12 +111,13 @@ public sealed class InstallPlanner(
             },
             apply: async (context, token) =>
             {
-                await writer.StagedAsync(context.ChangeId, [.. items.Where(item => item.Action != CopyAction.Skip)
+                await context.Writer.StagedAsync(context.ChangeId, [.. items.Where(item => item.Action != CopyAction.Skip)
                     .Select(item => new WriteItem(item.Destination, item.Bytes, item.Stage, () => Open(item)))],
                     // A game may be playing: only what is about to be overwritten is looked at again.
                     again => CheckDestinationsAsync(wanted, again), context.Progress, token);
                 return Report(request.Title, items);
-            });
+            },
+            ct: ct);
     }
 
     private static Stream Open(CopyItem item) =>

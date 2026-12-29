@@ -16,7 +16,7 @@ public sealed record BackupInfo(string Name, DateTimeOffset CreatedAt, int Files
 /// <summary>Copies of the handheld's saves, kept on the PC.</summary>
 public sealed class SaveBackups(
     DashboardClient client, CardLayout layout, DeviceState state, BackupStore backups,
-    DeviceWriter writer, PendingChanges changes, TimeProvider time)
+    PendingChanges changes, TimeProvider time)
 {
     private const string Manifest = "manifest.json";
     private const string Partial = ".partial";
@@ -159,18 +159,20 @@ public sealed class SaveBackups(
             await state.EnsureInMenusAsync(token);
         }
 
-        return changes.Add(
+        return await changes.AddAsync(
             summary,
             details,
+            [.. differing.Select(file => file.Destination)],
             verify: Unchanged,
             apply: async (context, token) =>
             {
-                await writer.StagedAsync(context.ChangeId,
+                await context.Writer.StagedAsync(context.ChangeId,
                     [.. differing.Select(file => new WriteItem(
                         file.Destination, file.Saved.Bytes, CopyStage.Data, () => File.OpenRead(file.Copy)))],
                     Unchanged, context.Progress, token);
                 return "Restored: " + string.Join(", ", differing.Select(file => file.Destination.ToString())) + ".";
-            });
+            },
+            ct: ct);
     }
 
     /// <summary>The folder of a backup named as list_backups names them.</summary>

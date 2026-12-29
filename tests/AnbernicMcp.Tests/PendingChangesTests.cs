@@ -1,4 +1,5 @@
 using AnbernicMcp.Changes;
+using AnbernicMcp.Device;
 
 namespace AnbernicMcp.Tests;
 
@@ -13,15 +14,55 @@ public class PendingChangesTests
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
+    /// <summary>Stands in for the choice between the cable and Wi-Fi.</summary>
+    private sealed class Router : IChangeRouter
+    {
+        public bool OverUsb { get; set; }
+        public string? Why { get; set; }
+        public bool Locked { get; set; }
+        public int Closed { get; set; }
+        public IReadOnlyList<DevicePath> Asked { get; private set; } = [];
+
+        public Task<Route> ChooseAsync(IReadOnlyList<DevicePath> footprint, CancellationToken ct)
+        {
+            Asked = footprint;
+            return Task.FromResult(new Route(new Writer(this), OverUsb, Why));
+        }
+    }
+
+    private sealed class Writer(Router router) : IChangeWriter
+    {
+        public Task EnsureReadyAsync(CancellationToken ct) => router.Locked
+            ? throw new AnbernicException(ErrorKind.NeedsUnlock, "locked")
+            : Task.CompletedTask;
+
+        public Task ReplaceAsync(DevicePath file, byte[] content, CancellationToken ct) =>
+            throw new NotSupportedException();
+
+        public Task StagedAsync(string changeId, IReadOnlyList<WriteItem> items,
+            Func<CancellationToken, Task> beforeMoving, IProgress<TransferProgress>? progress, CancellationToken ct) =>
+            throw new NotSupportedException();
+
+        public Task RemoveFileAsync(DevicePath file, CancellationToken ct) => throw new NotSupportedException();
+
+        public Task<bool> RemoveEmptyFolderAsync(DevicePath folder, CancellationToken ct) =>
+            throw new NotSupportedException();
+
+        public ValueTask DisposeAsync()
+        {
+            router.Closed++;
+            return ValueTask.CompletedTask;
+        }
+    }
+
     private readonly Clock _clock = new();
     private readonly List<string> _calls = [];
-    private bool _locked;
+    private readonly Router _router = new();
 
-    private PendingChanges Changes() => new(_clock, _ =>
-        _locked ? throw new AnbernicException(ErrorKind.NeedsUnlock, "locked") : Task.CompletedTask);
+    private PendingChanges Changes() => new(_clock, _router);
 
-    private PlannedChange Plan(PendingChanges changes, Func<Task>? verify = null, Func<Task>? apply = null) =>
-        changes.Add("Install Crash", ["one file"],
+    private Task<PlannedChange> Plan(PendingChanges changes, Func<Task>? verify = null, Func<Task>? apply = null) =>
+        changes.AddAsync("Install Crash", ["one file"], [DevicePath.Of("mmc", "a")],
             async _ =>
             {
                 _calls.Add("verify");
@@ -32,7 +73,8 @@ public class PendingChangesTests
                 _calls.Add("apply");
                 if (apply is not null) await apply();
                 return "done";
-            });
+            },
+            Ct);
 
     private static Task<string> Apply(PendingChanges changes, PlannedChange change, string? summary = null) =>
         changes.ApplyAsync(change.Id, summary ?? change.Summary, null, Ct);
@@ -44,9 +86,9 @@ public class PendingChangesTests
     public async Task Applies_once()
     {
         var changes = Changes();
-        var change = Plan(changes);
+        var change = await Plan(changes);
 
-        Assert.Equal("done", await Apply(changes, change));
+        Assert.Equal("done Done over Wi-Fi.", await Apply(changes, change));
         Assert.Equal(ErrorKind.Refused, await Fails(() => Apply(changes, change)));
 
         Assert.Equal(["verify", "apply"], _calls);
@@ -56,7 +98,7 @@ public class PendingChangesTests
     public async Task Summary_must_match_exactly()
     {
         var changes = Changes();
-        var change = Plan(changes);
+        var change = await Plan(changes);
 
         Assert.Equal(ErrorKind.Refused, await Fails(() => Apply(changes, change, change.Summary + " ")));
 
@@ -75,7 +117,7 @@ public class PendingChangesTests
     public async Task Expires_after_15_minutes()
     {
         var changes = Changes();
-        var change = Plan(changes);
+        var change = await Plan(changes);
 
         _clock.Now += TimeSpan.FromMinutes(15) + TimeSpan.FromSeconds(1);
 
@@ -88,21 +130,21 @@ public class PendingChangesTests
     {
         var changes = Changes();
         var fail = true;
-        var change = Plan(changes, verify: () => fail
+        var change = await Plan(changes, verify: () => fail
             ? throw new AnbernicException(ErrorKind.Refused, "a game is running")
             : Task.CompletedTask);
 
         Assert.Equal(ErrorKind.Refused, await Fails(() => Apply(changes, change)));
         fail = false;
 
-        Assert.Equal("done", await Apply(changes, change));
+        Assert.Equal("done Done over Wi-Fi.", await Apply(changes, change));
     }
 
     [Fact]
     public async Task Failed_apply_does_use_it_up()
     {
         var changes = Changes();
-        var change = Plan(changes, apply: () => throw new AnbernicException(ErrorKind.Unreachable, "gone"));
+        var change = await Plan(changes, apply: () => throw new AnbernicException(ErrorKind.Unreachable, "gone"));
 
         Assert.Equal(ErrorKind.Unreachable, await Fails(() => Apply(changes, change)));
         Assert.Equal(ErrorKind.Refused, await Fails(() => Apply(changes, change)));
@@ -114,14 +156,14 @@ public class PendingChangesTests
     public async Task Locked_session_blocks_before_verify()
     {
         var changes = Changes();
-        var change = Plan(changes);
-        _locked = true;
+        var change = await Plan(changes);
+        _router.Locked = true;
 
         Assert.Equal(ErrorKind.NeedsUnlock, await Fails(() => Apply(changes, change)));
         Assert.Empty(_calls);
 
-        _locked = false;
-        Assert.Equal("done", await Apply(changes, change));
+        _router.Locked = false;
+        Assert.Equal("done Done over Wi-Fi.", await Apply(changes, change));
     }
 
     [Fact]
@@ -129,15 +171,99 @@ public class PendingChangesTests
     {
         var changes = Changes();
         var release = new TaskCompletionSource();
-        var slow = Plan(changes, apply: () => release.Task);
-        var other = Plan(changes);
+        var slow = await Plan(changes, apply: () => release.Task);
+        var other = await Plan(changes);
 
         var running = Apply(changes, slow);
 
         Assert.Equal(ErrorKind.Busy, await Fails(() => Apply(changes, other)));
         release.SetResult();
         await running;
-        Assert.Equal("done", await Apply(changes, other));
+        Assert.Equal("done Done over Wi-Fi.", await Apply(changes, other));
+    }
+
+    [Fact]
+    public async Task The_plan_says_which_way_it_expects_to_go()
+    {
+        var changes = Changes();
+        _router.OverUsb = true;
+        Assert.Equal("expected way: USB cable, no code needed", (await Plan(changes)).Details[^1]);
+
+        _router.OverUsb = false;
+        Assert.Equal("expected way: Wi-Fi", (await Plan(changes)).Details[^1]);
+
+        _router.Why = "the cable does not reach system";
+        Assert.Equal("expected way: Wi-Fi (not over USB: the cable does not reach system)",
+            (await Plan(changes)).Details[^1]);
+    }
+
+    [Fact]
+    public async Task The_way_is_chosen_again_when_applying()
+    {
+        var changes = Changes();
+        _router.OverUsb = true;
+        var change = await Plan(changes);
+        _router.OverUsb = false;
+        _router.Locked = true;
+
+        Assert.Equal(ErrorKind.NeedsUnlock, await Fails(() => Apply(changes, change)));
+        Assert.Empty(_calls);
+        Assert.Equal(["mmc/a"], _router.Asked.Select(path => path.ToString()));
+
+        _router.Locked = false;
+        Assert.Equal("done Done over Wi-Fi.", await Apply(changes, change));
+    }
+
+    [Fact]
+    public async Task The_result_says_which_way_it_went()
+    {
+        var changes = Changes();
+        _router.OverUsb = true;
+        Assert.Equal("done Done over the USB cable.", await Apply(changes, await Plan(changes)));
+
+        _router.OverUsb = false;
+        _router.Why = "the card differs";
+        Assert.Equal("done Done over Wi-Fi. Not over USB: the card differs.",
+            await Apply(changes, await Plan(changes)));
+    }
+
+    [Fact]
+    public async Task A_locked_handheld_on_the_cable_is_told_why_the_cable_was_not_used()
+    {
+        var changes = Changes();
+        _router.Why = "the card differs";
+        _router.Locked = true;
+        var change = await Plan(changes);
+
+        var refused = await Assert.ThrowsAsync<AnbernicException>(() => Apply(changes, change));
+
+        Assert.Equal("locked Not over USB: the card differs.", refused.Message);
+    }
+
+    [Fact]
+    public async Task A_failure_over_the_cable_says_so()
+    {
+        var changes = Changes();
+        _router.OverUsb = true;
+        var change = await Plan(changes,
+            apply: () => throw new AnbernicException(ErrorKind.Unavailable, "It broke."));
+
+        var failed = await Assert.ThrowsAsync<AnbernicException>(() => Apply(changes, change));
+
+        Assert.Equal("It broke. It was being done over the USB cable.", failed.Message);
+        Assert.Equal(ErrorKind.Unavailable, failed.Kind);
+    }
+
+    [Fact]
+    public async Task The_writer_is_closed_after_planning_and_after_applying()
+    {
+        var changes = Changes();
+
+        var change = await Plan(changes);
+        Assert.Equal(1, _router.Closed);
+
+        await Apply(changes, change);
+        Assert.Equal(2, _router.Closed);
     }
 
     [Fact]

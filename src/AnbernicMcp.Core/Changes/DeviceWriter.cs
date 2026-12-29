@@ -9,11 +9,21 @@ namespace AnbernicMcp.Changes;
 public sealed record WriteItem(DevicePath Destination, long Bytes, CopyStage Stage, Func<Stream> Open);
 
 /// <summary>Writes files to the handheld, keeping a copy of whatever they replace.</summary>
-public sealed class DeviceWriter(DashboardClient client, BackupStore backups)
+public sealed class DeviceWriter(DashboardClient client, BackupStore backups) : IChangeWriter
 {
     private const string Staging = "MUOS/anbernic-staging";
     private const int MaxStagedName = 100;
     private static readonly TimeSpan CleanUpTime = TimeSpan.FromSeconds(10);
+
+    public Task EnsureReadyAsync(CancellationToken ct) => client.EnsureUnlockedAsync(ct);
+
+    public Task RemoveFileAsync(DevicePath file, CancellationToken ct) => client.RemoveFileAsync(file, ct);
+
+    public Task<bool> RemoveEmptyFolderAsync(DevicePath folder, CancellationToken ct) =>
+        client.RemoveEmptyFolderAsync(folder, ct);
+
+    // The one instance serves every change: there is nothing to close after one.
+    public ValueTask DisposeAsync() => ValueTask.CompletedTask;
 
     public async Task ReplaceAsync(DevicePath file, byte[] content, CancellationToken ct)
     {
@@ -38,10 +48,6 @@ public sealed class DeviceWriter(DashboardClient client, BackupStore backups)
     /// Copies every file into a staging folder first and moves them into place only when all have arrived, so
     /// that a dropped connection leaves the game list and saves as they were.
     /// </summary>
-    /// <param name="beforeMoving">
-    /// Checked once everything has arrived, which can be minutes after the change was verified. Throwing stops
-    /// the copy with nothing changed.
-    /// </param>
     public async Task StagedAsync(
         string changeId, IReadOnlyList<WriteItem> items, Func<CancellationToken, Task> beforeMoving,
         IProgress<TransferProgress>? progress, CancellationToken ct)
