@@ -13,9 +13,10 @@
 ## Global Constraints
 
 - Work on branch `usb-changes`, created from `main`.
-- USB is used only when all hold: Windows; `ANBERNIC_USB` is not `off`; the device on the cable is made by `MustardOS`; the dashboard's model name ends with its model, ignoring case; each card touched has the same capacity on both, within 8 MiB; every path is on `mmc` (SD1) or `sdcard` (SD2) and none is a link; both sides show every path alike.
+- USB is used only when all hold: Windows; `ANBERNIC_USB` is not `off`; the device on the cable is made by `MustardOS`; its model equals the board name the dashboard shows in `system/device/config/board/name`, ignoring case; each card touched has the same capacity on both, within 8 MiB; every path is on `mmc` (SD1) or `sdcard` (SD2) and none is a link; both sides show every path alike.
 - Part files are named `.anbernic-<change id>-<number>.part`. They are the only dot names the server writes.
 - Never send over, or rename onto, a name that exists.
+- A send stopped part way leaves a half file on the card that the dashboard shows but USB neither lists nor deletes (`docs/superpowers/notes/usb-handheld.md`). To remove a part file: delete it; if the dashboard still shows it, send one byte over its name and delete again.
 - Over USB a folder is deleted only when empty. The one exception is the server's own `MUOS/anbernic-staging`.
 - Without USB, behaviour is as today, apart from the two sentences of Task 2.
 - `AnbernicMcp.Core` stays `net10.0`. MediaDevices is referenced only by `src/AnbernicMcp.Usb`. `dotnet publish src/AnbernicMcp -c Release -o publish` keeps working on both systems.
@@ -208,11 +209,11 @@ public interface IUsbCards : IAsyncDisposable
 ```
 
 - `public sealed class UsbWriter(IUsbCards cards, DashboardClient client, BackupStore backups) : IChangeWriter` (`client` only reads). `EnsureReadyAsync` does nothing; disposing closes `cards`. `ReplaceAsync` and the two removals throw `NotSupportedException` until Task 5.
-- `StagedAsync` follows "Install and restore" in the design, steps 1 to 5. Size is checked with `client.FindAsync` on the part file. Failure or cancellation before step 5: delete the part files and the folders this change made (10 s limit, as `TryRemoveStagingAsync`), then `DeviceWriter.Untouched(e)`. Step 5 uses `CancellationToken.None`, in `CopyStage` order; delete, list to see it is gone, rename. A failure there: `The copy stopped part way through. {why} In place: …. Not in place: …. Now only on this PC, in {folder}: …. Plan it again; files that arrived are skipped.`
+- `StagedAsync` follows "Install and restore" in the design, steps 1 to 5. Size is checked with `client.FindAsync` on the part file. Leftover part files are found over the dashboard, not over USB. Failure or cancellation before step 5: delete the part files (as in Global Constraints) and the folders this change made (5 minute limit: deleting a half file has taken 146 s), then `DeviceWriter.Untouched(e)`. Step 5 uses `CancellationToken.None`, in `CopyStage` order; delete, list to see it is gone, rename. A failure there: `The copy stopped part way through. {why} In place: …. Not in place: …. Now only on this PC, in {folder}: …. Plan it again; files that arrived are skipped.`
 - Progress message: `Copying {name} over USB, do not unplug ({i} of {n})`.
 - Any path off `mmc` and `sdcard` is `Refused`.
 
-- `ContainerUsb : IUsbHandheld` acts on the container's `/mnt/mmc` and `/mnt/sdcard` through `ExecAsync`, so the dashboard sees what it does. It reports `MustardOS`, `RG40XX-H` and the capacities the dashboard lists. It matches names ignoring case, refuses to send over a name or delete a folder with contents (`AnbernicException`), and throws `InvalidOperationException` on a rename onto a name. Hooks: `Plugged`, `Model`, `CapacityOffset`, `OpenFails`, `Before(string operation, DevicePath path)` (`list`, `create`, `send`, `rename`, `delete`), `Sent(byte[]) => byte[]`, `Listed(DevicePath, IReadOnlyList<UsbEntry>) => IReadOnlyList<UsbEntry>`, and `Log` of operations.
+- `ContainerUsb : IUsbHandheld` acts on the container's `/mnt/mmc` and `/mnt/sdcard` through `ExecAsync`, so the dashboard sees what it does. It reports `MustardOS`, `RG40XX-H` and the capacities the dashboard lists; tests put `rg40xx-h` in the container's `system/device/config/board/name`. After a send that fails or is cancelled the half file stays on the card, but `ListAsync` does not show it and `DeleteFileAsync` leaves it, until something is sent over its name. It matches names ignoring case, refuses to send over a name or delete a folder with contents (`AnbernicException`), and throws `InvalidOperationException` on a rename onto a name. Hooks: `Plugged`, `Model`, `CapacityOffset`, `OpenFails`, `Before(string operation, DevicePath path)` (`list`, `create`, `send`, `rename`, `delete`), `Sent(byte[]) => byte[]`, `Listed(DevicePath, IReadOnlyList<UsbEntry>) => IReadOnlyList<UsbEntry>`, and `Log` of operations.
 
 - [ ] **Step 1: Write `ContainerUsb` and the failing tests.** All use a client that was never unlocked.
   - `A_game_is_copied_without_the_code`: `d1.chd` (Data) and `Crash.m3u` (Playlist) into a new folder; contents match, no `.part` is left, `Log` renames `d1.chd` before `Crash.m3u`.
@@ -302,6 +303,7 @@ public interface IUsbCards : IAsyncDisposable
 - Candidates are devices whose id contains `VID_1D6B&PID_0100`; keep the first made by `MustardOS`, using the values from Task 1.
 - Paths are `\SD1\…` and `\SD2\…`. `SendAsync` and `RenameAsync` check first that the name is free. `DeleteEmptyFolderAsync` never passes `recursive`.
 - The stream given to `UploadFile` reports progress, throws when cancelled, and passes `Length`, `Position` and `Seek` through.
+- A stopped send returns after about 30 s with an `AggregateException`: decide that it was cancelled from the token, not the exception.
 - Library calls are blocking: run each on the thread pool. Give up after 5 minutes, or for a send after 5 minutes with nothing moving. Turn library errors into `AnbernicException(Unavailable, "The USB cable: …")`.
 
 Words:
