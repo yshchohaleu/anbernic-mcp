@@ -23,14 +23,22 @@ public sealed class BackupStoreTests : IDisposable
     [Fact]
     public void Names_that_clash_on_the_PC_get_their_own_copies()
     {
-        var paths = BackupStore.PathsIn(@"C:\k",
+        var paths = BackupStore.PathsIn(_folder,
             [.. new[] { "d/a:b.srm", "d/a_b.srm", "d/A_B.srm", "d/x.partial", "d/x" }.Select(p => DevicePath.Of("usb", p))]);
 
         Assert.Equal(5, paths.Distinct(StringComparer.OrdinalIgnoreCase).Count());
         Assert.DoesNotContain(paths, p => paths.Contains(p + ".partial", StringComparer.OrdinalIgnoreCase));
-        Assert.EndsWith(@"usb\d\a_b.srm", paths[0]);
-        Assert.EndsWith(@"usb\d\a_b (2).srm", paths[1]);
+        Assert.EndsWith(Path.Combine("usb", "d", "a_b.srm"), paths[0]);
+        Assert.EndsWith(Path.Combine("usb", "d", "a_b (2).srm"), paths[1]);
     }
+
+    [Theory]
+    [InlineData("a:b.srm", "a_b.srm")]
+    [InlineData("Who? \"x\" <y>|*.srm", "Who_ _x_ _y___.srm")]
+    [InlineData("CON.srm", "_CON.srm")]
+    [InlineData("dot.", "dot._")]
+    public void A_copy_gets_the_same_name_on_every_PC(string given, string expected) =>
+        Assert.Equal(expected, BackupStore.PcName(given));
 
     [Fact]
     public void Each_removal_gets_its_own_folder()
@@ -49,10 +57,28 @@ public sealed class BackupStoreTests : IDisposable
     }
 
     [Fact]
-    public void Room_is_known_for_a_folder_on_a_drive_and_not_for_a_network_share()
+    public void Room_is_known_for_a_folder_on_this_PC()
     {
         Assert.True(Store(_folder).FreeBytes() > 0);
-        Assert.Null(Store(@"\\server\share\backups").FreeBytes());
+        // As before the first copy, when the folder is not there yet.
+        Assert.True(Store(Path.Combine(_folder, "not", "yet")).FreeBytes() > 0);
         Assert.Equal(7, Store(_folder, () => 7).FreeBytes());
+    }
+
+    [Fact]
+    public void Room_is_not_known_for_a_network_share()
+    {
+        Assert.SkipUnless(OperatingSystem.IsWindows(), "Only Windows has share paths.");
+
+        Assert.Null(Store(@"\\server\share\backups").FreeBytes());
+    }
+
+    [Fact]
+    public void Room_is_measured_where_the_copies_go()
+    {
+        Assert.SkipUnless(OperatingSystem.IsLinux(), "Windows measures the drive letter, which is the whole drive.");
+
+        // /proc is a file system of its own with no room in it, unlike the root one.
+        Assert.Equal(0, Store("/proc/no-such-folder").FreeBytes());
     }
 }

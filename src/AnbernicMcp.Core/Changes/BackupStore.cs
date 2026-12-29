@@ -9,6 +9,8 @@ public sealed class BackupStore(
 {
     private const string Partial = ".partial";
 
+    private const string NotInWindowsNames = "\"<>|:*?\\/";
+
     private static readonly string[] ReservedNames =
     [
         "CON", "PRN", "AUX", "NUL",
@@ -41,7 +43,12 @@ public sealed class BackupStore(
     {
         try
         {
-            return new DriveInfo(Path.GetPathRoot(Path.GetFullPath(backupDir))!).AvailableFreeSpace;
+            var folder = Path.GetFullPath(backupDir);
+            if (OperatingSystem.IsWindows()) return new DriveInfo(Path.GetPathRoot(folder)!).AvailableFreeSpace;
+
+            // Elsewhere a drive can be mounted at any folder, so the folder itself is asked, or what will hold it.
+            while (!Directory.Exists(folder) && Path.GetDirectoryName(folder) is { } parent) folder = parent;
+            return new DriveInfo(folder).AvailableFreeSpace;
         }
         catch (Exception e) when (e is ArgumentException or IOException or UnauthorizedAccessException)
         {
@@ -95,10 +102,13 @@ public sealed class BackupStore(
     public static string PathIn(string folder, DevicePath file) =>
         Path.Combine([folder, file.Root, .. file.Relative.Split('/').Select(PcName)]);
 
-    /// <summary>A device file name as Windows can store it.</summary>
+    /// <summary>
+    /// A device file name as Windows can store it. The same on every PC, so that a backup folder can move between
+    /// Windows and Linux.
+    /// </summary>
     public static string PcName(string name)
     {
-        var safe = string.Concat(name.Select(c => Path.GetInvalidFileNameChars().Contains(c) ? '_' : c));
+        var safe = string.Concat(name.Select(c => c < ' ' || NotInWindowsNames.Contains(c) ? '_' : c));
         if (safe.EndsWith('.') || safe.EndsWith(' ')) safe += "_";
         return ReservedNames.Contains(safe.Split('.')[0], StringComparer.OrdinalIgnoreCase) ? "_" + safe : safe;
     }
