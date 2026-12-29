@@ -141,7 +141,7 @@ public sealed class InstallPlanner(
         var all = new List<string>();
         foreach (var file in files.Select(FullPath))
         {
-            if (!File.Exists(file))
+            if (!File.Exists(file) || !Real(file).Exists)
                 throw new AnbernicException(ErrorKind.NotFound, $"There is no file {file} on this PC.");
             given.Add(file);
             all.Add(file);
@@ -165,6 +165,15 @@ public sealed class InstallPlanner(
     private static string FullPath(string file) => Path.IsPathFullyQualified(file)
         ? Path.GetFullPath(file)
         : throw Invalid($"Give the full path of '{file}'.");
+
+    /// <summary>
+    /// The file that is read: where the path is a link, what it points to. A link's own size is not the file's.
+    /// </summary>
+    private static FileInfo Real(string file)
+    {
+        var info = new FileInfo(file);
+        return info.LinkTarget is null ? info : (FileInfo)info.ResolveLinkTarget(returnFinalTarget: true)!;
+    }
 
     /// <summary>The folder for this system: the card where it already has the most files wins.</summary>
     private async Task<DevicePath> FolderAsync(
@@ -261,7 +270,7 @@ public sealed class InstallPlanner(
     private async Task<Wanted> CompareAsync(
         Wanted file, bool overwrite, Dictionary<string, Listing?> listings, CancellationToken ct)
     {
-        var info = file.Source is null ? null : new FileInfo(file.Source);
+        var info = file.Source is null ? null : Real(file.Source);
         var bytes = info?.Length ?? file.Content!.Length;
 
         var parent = file.Destination.Parent!;
@@ -326,7 +335,7 @@ public sealed class InstallPlanner(
     {
         foreach (var file in wanted.Where(file => file.Source is not null))
         {
-            var info = new FileInfo(file.Source!);
+            var info = Real(file.Source!);
             if (!info.Exists || info.Length != file.Bytes || info.LastWriteTimeUtc != file.Modified.UtcDateTime)
                 throw Changed(file.Source!);
         }

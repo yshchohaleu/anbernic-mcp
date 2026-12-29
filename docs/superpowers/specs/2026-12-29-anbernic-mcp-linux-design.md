@@ -41,6 +41,8 @@ public repository.
   one, several files that differ only in case are refused.
 - **Files on the PC that differ only in case** are two files on Linux. An install that names both is refused, as any
   two files that would have one name on the card.
+- **Linked files** (found while planning). A game, track or BIOS file that is a symbolic link is installed from the
+  file it points to. Before, its size was read from the link, which cut the game off on the card.
 - **Backup copies** get names that Windows can store, on both systems, so a backup folder can move between them.
 - **Tests** that rely on how Windows treats paths and open files are made to hold on both.
 - **README** gets the Linux steps to build and register, and says what `muos.local` needs: Avahi with its name

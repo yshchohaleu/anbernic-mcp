@@ -69,6 +69,30 @@ public class InstallApplyTests(DashboardFixture dashboard) : IAsyncLifetime
     }
 
     [Fact]
+    public async Task A_linked_game_is_installed_whole()
+    {
+        Directory.CreateDirectory(Path.Combine(_pc, "library"));
+        // Longer than the path the link holds, as a game is.
+        var game = new string('g', 5000);
+        var link = Path.Combine(_pc, "crash.chd");
+        try
+        {
+            File.CreateSymbolicLink(link, Pc(Path.Combine("library", "real.chd"), game));
+        }
+        catch (Exception e) when (OperatingSystem.IsWindows() && e is IOException or UnauthorizedAccessException)
+        {
+            Assert.Skip("Making a link needs extra rights on this Windows PC.");
+        }
+
+        var server = ServerFor(_client);
+
+        var change = await Plan(server, false, link);
+        await Apply(server, change);
+
+        Assert.Equal(game, await OnCard("crash.chd"));
+    }
+
+    [Fact]
     public async Task Two_disc_game_arrives_whole()
     {
         var server = ServerFor(_client);
