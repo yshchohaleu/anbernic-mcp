@@ -29,6 +29,7 @@ public sealed class DeviceWriter(DashboardClient client, BackupStore backups) : 
     {
         try
         {
+            await RemovePartFilesAsync([file.Parent!], ct);
             if (await client.FindAsync(file, ct) is { } existing)
             {
                 // Under the name it has on the card, which may differ in letter case.
@@ -62,6 +63,7 @@ public sealed class DeviceWriter(DashboardClient client, BackupStore backups) : 
         {
             // Left over from a copy that was cut off.
             await RemoveStagingAsync(cards, ct);
+            await RemovePartFilesAsync(items.Select(item => item.Destination.Parent!), ct);
             await UploadAsync(items, staged, progress, ct);
 
             string? folder = null;
@@ -90,9 +92,26 @@ public sealed class DeviceWriter(DashboardClient client, BackupStore backups) : 
         await TryRemoveStagingAsync(cards);
     }
 
-    /// <summary>The size of what a cut-off copy left on a card. The next copy removes it before it writes.</summary>
-    public Task<long> LeftoverBytesAsync(string card, CancellationToken ct) =>
-        SizeAsync(DevicePath.Of(card, Staging), ct);
+    /// <summary>The size of what cut-off copies left on a card, which a copy into these folders removes.</summary>
+    public async Task<long> LeftoverBytesAsync(string card, IEnumerable<DevicePath> folders, CancellationToken ct)
+    {
+        var total = await SizeAsync(DevicePath.Of(card, Staging), ct);
+        foreach (var folder in folders.Where(folder => folder.Root == card).Distinct())
+            total += (await PartFilesAsync(folder, ct)).Sum(part => part.Bytes);
+        return total;
+    }
+
+    private async Task<IEnumerable<FileEntry>> PartFilesAsync(DevicePath folder, CancellationToken ct) =>
+        (await client.BrowseAsync(folder, ct))?.Items
+            .Where(item => !item.IsDirectory && !item.IsLink && PartFile.Is(item.Name)) ?? [];
+
+    // What a copy over USB left when it was cut off. Only cards are ever written that way.
+    private async Task RemovePartFilesAsync(IEnumerable<DevicePath> folders, CancellationToken ct)
+    {
+        foreach (var folder in folders.Where(folder => folder.IsCard).Distinct())
+            foreach (var part in await PartFilesAsync(folder, ct))
+                await client.RemoveFileAsync(folder.Combine(part.Name), ct);
+    }
 
     private async Task<long> SizeAsync(DevicePath folder, CancellationToken ct)
     {

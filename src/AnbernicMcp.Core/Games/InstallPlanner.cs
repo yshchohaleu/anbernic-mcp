@@ -326,7 +326,8 @@ public sealed class InstallPlanner(
             var needed = card.Sum(file => file.Bytes);
             var free = (await client.BrowseAsync(DevicePath.Of(card.Key), ct))?.FreeBytes ?? 0;
             // A cut-off copy's leftovers are removed before this one writes, so their room counts.
-            if (needed > free) free += await writer.LeftoverBytesAsync(card.Key, ct);
+            if (needed > free)
+                free += await writer.LeftoverBytesAsync(card.Key, card.Select(file => file.Destination.Parent!), ct);
             if (needed > free)
                 throw new AnbernicException(ErrorKind.NoSpace,
                     $"{card.Key} has {ByteSize.Format(free)} free and {ByteSize.Format(needed)} is needed.");
