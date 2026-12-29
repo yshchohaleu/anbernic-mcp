@@ -123,17 +123,20 @@ public class ReadingTests(DashboardFixture dashboard) : IAsyncLifetime
         var readers = new Readers(cards);
         var changes = new PendingChanges(time, router, readers);
         var layout = new CardLayout();
-        var catalogues = new Catalogues(client, layout);
+        var catalogues = Parts.Catalogues(client, layout, _pc);
         var inspector = new BiosInspector(layout);
         var state = new DeviceState(client, time);
+        var menus = Parts.Menus(client);
         return new Server(
             changes,
             new InstallPlanner(readers, layout, catalogues, inspector, writer, changes),
-            new EditPlanner(readers, state, changes),
-            new RemovalPlanner(readers, state, backups, changes),
-            new SaveBackups(readers, layout, state, backups, changes, time),
+            new EditPlanner(readers, menus, changes),
+            new RemovalPlanner(readers, menus, backups, changes),
+            new SaveBackups(readers, layout, menus, backups, changes, time),
             new FileReader(readers),
-            new GameCheck(readers, state, layout, catalogues, inspector, new PortCatalogue(new NoInternet())),
+            new GameCheck(
+                readers, state, Parts.Wifi(client), layout, catalogues, inspector,
+                new PortCatalogue(new NoInternet())),
             readers, router);
     }
 

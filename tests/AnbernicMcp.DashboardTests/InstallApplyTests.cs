@@ -37,7 +37,7 @@ public class InstallApplyTests(DashboardFixture dashboard) : IAsyncLifetime
         var backups = new BackupStore(Path.Combine(_pc, "backups"), TimeProvider.System);
         var changes = new PendingChanges(
             TimeProvider.System, new DashboardRoute(new DeviceWriter(client, backups)), cards);
-        return new Server(changes, new InstallPlanner(cards, layout, new Catalogues(client, layout),
+        return new Server(changes, new InstallPlanner(cards, layout, Parts.Catalogues(client, layout, _pc),
             new BiosInspector(layout), new DeviceWriter(client, backups), changes));
     }
 

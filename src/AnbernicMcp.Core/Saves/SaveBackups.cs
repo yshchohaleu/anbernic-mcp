@@ -10,13 +10,13 @@ namespace AnbernicMcp.Saves;
 
 public sealed record BackupFile(string Root, string Path, long Bytes, DateTimeOffset Modified, string Sha256);
 
-public sealed record BackupManifest(DateTimeOffset CreatedAt, bool GameWasRunning, IReadOnlyList<BackupFile> Files);
+public sealed record BackupManifest(DateTimeOffset CreatedAt, bool? GameWasRunning, IReadOnlyList<BackupFile> Files);
 
-public sealed record BackupInfo(string Name, DateTimeOffset CreatedAt, int Files, long Bytes, bool GameWasRunning);
+public sealed record BackupInfo(string Name, DateTimeOffset CreatedAt, int Files, long Bytes, bool? GameWasRunning);
 
 /// <summary>Copies of the handheld's saves, kept on the PC.</summary>
 public sealed class SaveBackups(
-    ICardReaders readers, CardLayout layout, DeviceState state, BackupStore backups,
+    ICardReaders readers, CardLayout layout, Menus menus, BackupStore backups,
     PendingChanges changes, TimeProvider time)
 {
     private const string Manifest = "manifest.json";
@@ -32,9 +32,8 @@ public sealed class SaveBackups(
 
     public async Task<BackupInfo> CreateAsync(IProgress<TransferProgress>? progress, CancellationToken ct)
     {
-        var running = (await state.ReadAsync(ct)).Content is not null;
-
         await using var reader = await readers.OpenAsync(ct);
+        var running = await menus.GameRunningAsync(reader.OverUsb, ct);
         var found = new List<(DevicePath Path, FileEntry Entry)>();
         foreach (var (location, folder) in Saved)
         {
@@ -148,32 +147,32 @@ public sealed class SaveBackups(
         details.AddRange(skipped);
 
         // Run before anything is copied, and again once it has all arrived: a game may have been started meanwhile.
-        async Task Unchanged(ICardReader current, CancellationToken token)
+        async Task Unchanged(ApplyContext context, CancellationToken token)
         {
             foreach (var file in differing)
             {
-                var now = await current.FindAsync(file.Destination, token);
+                var now = await context.Reader.FindAsync(file.Destination, token);
                 if (now?.Bytes != file.There?.Bytes || now?.Modified != file.There?.Modified)
                     throw new AnbernicException(ErrorKind.Refused,
                         $"{file.Destination} has changed since the restore was planned. Plan it again.");
                 await CheckCopyAsync(file.Saved, file.Copy, token);
             }
 
-            await state.EnsureInMenusAsync(token);
+            await menus.EnsureAsync(context, token);
         }
 
         return await changes.AddAsync(
             summary,
-            details,
+            [.. details, .. await menus.PlanNotesAsync(reader.OverUsb, ct)],
             [.. differing.Select(file => file.Destination)],
             reader.OverUsb,
-            verify: (context, token) => Unchanged(context.Reader, token),
+            verify: Unchanged,
             apply: async (context, token) =>
             {
                 await context.Writer.StagedAsync(context.ChangeId,
                     [.. differing.Select(file => new WriteItem(
                         file.Destination, file.Saved.Bytes, CopyStage.Data, () => File.OpenRead(file.Copy)))],
-                    again => Unchanged(context.Reader, again), context.Progress, token);
+                    again => Unchanged(context, again), context.Progress, token);
                 return "Restored: " + string.Join(", ", differing.Select(file => file.Destination.ToString())) + ".";
             },
             ct: ct);

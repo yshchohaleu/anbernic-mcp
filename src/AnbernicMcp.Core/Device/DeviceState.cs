@@ -42,6 +42,22 @@ public sealed class DeviceState(DashboardClient client, TimeProvider time)
     /// </summary>
     public async Task<DeviceStatus> EnsureInMenusAsync(CancellationToken ct)
     {
+        var status = await FreshAsync(ct);
+        if (WhyBusy(status) is { } why) throw new AnbernicException(ErrorKind.Refused, why);
+        return status;
+    }
+
+    /// <summary>Why nothing may be changed just now, or null when the menus are showing.</summary>
+    public async Task<string?> WhyNotInMenusAsync(CancellationToken ct) => WhyBusy(await FreshAsync(ct));
+
+    private static string? WhyBusy(DeviceStatus status) =>
+        status.Content is { } content ? $"'{content.Name}' is running on the handheld. Quit to the menu first." :
+        status.Process != Menu
+            ? $"The handheld is busy ({status.Process}). Go back to the main menu first."
+            : null;
+
+    private async Task<DeviceStatus> FreshAsync(CancellationToken ct)
+    {
         var first = await ReadAsync(ct);
         var started = time.GetTimestamp();
         DeviceStatus status;
@@ -56,13 +72,6 @@ public sealed class DeviceState(DashboardClient client, TimeProvider time)
             status = await ReadAsync(ct);
         }
         while (status.Epoch <= first.Epoch);
-
-        if (status.Content is { } content)
-            throw new AnbernicException(ErrorKind.Refused,
-                $"'{content.Name}' is running on the handheld. Quit to the menu first.");
-        if (status.Process != Menu)
-            throw new AnbernicException(ErrorKind.Refused,
-                $"The handheld is busy ({status.Process}). Go back to the main menu first.");
         return status;
     }
 }

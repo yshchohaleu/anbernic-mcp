@@ -22,6 +22,7 @@ public class PendingChangesTests
         public bool OverUsb { get; set; }
         public string? Why { get; set; }
         public bool Locked { get; set; }
+        public bool WifiMissed { get; set; }
         public int Closed { get; set; }
         public IReadOnlyList<DevicePath> Asked { get; private set; } = [];
         public bool ReadOverUsb { get; private set; }
@@ -36,6 +37,8 @@ public class PendingChangesTests
 
     private sealed class Writer(Router router) : IChangeWriter
     {
+        public bool WifiMissed => router.WifiMissed;
+
         public Task EnsureReadyAsync(CancellationToken ct) => router.Locked
             ? throw new AnbernicException(ErrorKind.NeedsUnlock, "locked")
             : Task.CompletedTask;
@@ -124,6 +127,29 @@ public class PendingChangesTests
 
     private static async Task<ErrorKind> Fails(Func<Task> call) =>
         (await Assert.ThrowsAsync<AnbernicException>(call)).Kind;
+
+    [Theory]
+    [InlineData(false, false, "")]
+    [InlineData(true, false, " Wi-Fi did not answer, so it was not checked that no game is running.")]
+    [InlineData(true, true,
+        " Wi-Fi did not answer, so it was not checked that no game is running or that the files are as the cable " +
+        "showed them.")]
+    public async Task What_could_not_be_checked_is_said_with_the_result(bool noGame, bool files, string said)
+    {
+        _router.OverUsb = true;
+        _router.WifiMissed = files;
+        var changes = Changes();
+        var change = await changes.AddAsync("Edit a", [], [], readOverUsb: true,
+            (context, _) =>
+            {
+                if (noGame) context.NotChecked.Add("that no game is running");
+                return Task.CompletedTask;
+            },
+            (_, _) => Task.FromResult("Done."),
+            Ct);
+
+        Assert.Equal("Done. Done over the USB cable." + said, await Apply(changes, change));
+    }
 
     [Fact]
     public async Task Applies_once()

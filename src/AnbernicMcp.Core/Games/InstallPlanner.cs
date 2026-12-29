@@ -47,13 +47,13 @@ public sealed class InstallPlanner(
         if (request.Title.Length > MaxTitle)
             throw Invalid($"The title is over {MaxTitle} characters. Shorten it.");
 
-        var cores = await catalogues.CoresAsync(ct);
+        await using var reader = await readers.OpenAsync(ct);
+        var cores = await catalogues.CoresAsync(reader.OverUsb, ct);
         var system = cores.Find(request.System) ?? throw Invalid(
             $"The handheld has no system called '{request.System}'. It knows: " +
             string.Join(", ", cores.Systems.Select(known => known.Name)) + ".");
 
         var sources = Sources(request.Files, out var discs);
-        await using var reader = await readers.OpenAsync(ct);
         var folder = await FolderAsync(reader, system, cores, request.Card, request.Folder, ct);
 
         var wanted = new List<Wanted>();

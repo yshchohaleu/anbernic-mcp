@@ -46,8 +46,7 @@ public class RemovalTests(DashboardFixture dashboard) : IAsyncLifetime
         var cards = new DashboardReaders(client);
         var changes = new PendingChanges(
             TimeProvider.System, new DashboardRoute(new DeviceWriter(client, store)), cards);
-        var state = new DeviceState(client, TimeProvider.System);
-        return (new RemovalPlanner(cards, state, store, changes, renewEvery), changes);
+        return (new RemovalPlanner(cards, Parts.Menus(client), store, changes, renewEvery), changes);
     }
 
     private Task Card(string path, string text) =>

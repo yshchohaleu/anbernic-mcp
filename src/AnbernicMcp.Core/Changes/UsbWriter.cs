@@ -24,6 +24,9 @@ public sealed class UsbWriter(IUsbCards cards, DashboardClient client, BackupSto
 
     public Task EnsureReadyAsync(CancellationToken ct) => Task.CompletedTask;
 
+    // It still asks the dashboard everything, and fails without it.
+    public bool WifiMissed => false;
+
     public async Task ReplaceAsync(DevicePath file, byte[] content, CancellationToken ct)
     {
         EnsureReachable(file);

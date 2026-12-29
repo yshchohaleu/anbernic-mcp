@@ -38,7 +38,7 @@ public class RestoreTests(DashboardFixture dashboard) : IAsyncLifetime
         var cards = new DashboardReaders(_client);
         _changes = new PendingChanges(
             TimeProvider.System, new DashboardRoute(new DeviceWriter(_client, store)), cards);
-        _saves = new SaveBackups(cards, new CardLayout(), new DeviceState(_client, TimeProvider.System),
+        _saves = new SaveBackups(cards, new CardLayout(), Parts.Menus(_client),
             store, _changes, new December20th());
 
         await Card(A, "save a");
@@ -236,7 +236,7 @@ public class RestoreTests(DashboardFixture dashboard) : IAsyncLifetime
         var cards = new DashboardReaders(client);
         var changes = new PendingChanges(
             TimeProvider.System, new DashboardRoute(new DeviceWriter(client, store)), cards);
-        var saves = new SaveBackups(cards, new CardLayout(), new DeviceState(client, TimeProvider.System),
+        var saves = new SaveBackups(cards, new CardLayout(), Parts.Menus(client),
             store, changes, new December20th());
         var change = await saves.PlanRestoreAsync(_backup, null, Ct);
 

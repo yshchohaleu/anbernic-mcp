@@ -21,9 +21,12 @@ internal sealed class SaveTools(SaveBackups saves)
             backup.Name,
             backup.Files,
             backup.Bytes,
-            Warning = backup.GameWasRunning
-                ? "A game was running, so its latest progress may be missing. Back up again after quitting it."
-                : null,
+            Warning = backup.GameWasRunning switch
+            {
+                true => "A game was running, so its latest progress may be missing. Back up again after quitting it.",
+                null => "It could not be checked that no game was running, so its latest progress may be missing.",
+                false => null,
+            },
         });
     });
 

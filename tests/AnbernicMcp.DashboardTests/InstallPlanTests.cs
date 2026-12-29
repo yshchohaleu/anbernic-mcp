@@ -25,7 +25,7 @@ public class InstallPlanTests(DashboardFixture dashboard) : IAsyncLifetime
         var cards = new DashboardReaders(_client);
         var writer = new DeviceWriter(
             _client, new BackupStore(Path.Combine(_pc, "backups"), TimeProvider.System));
-        _planner = new InstallPlanner(cards, layout, new Catalogues(_client, layout),
+        _planner = new InstallPlanner(cards, layout, Parts.Catalogues(_client, layout, _pc),
             new BiosInspector(layout), writer,
             new PendingChanges(TimeProvider.System, new DashboardRoute(writer), cards));
     }

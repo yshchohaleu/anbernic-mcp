@@ -6,7 +6,7 @@ using AnbernicMcp.Reading;
 namespace AnbernicMcp.Files;
 
 /// <summary>Plans a change to a text file: what it will look like, shown before anything is written.</summary>
-public sealed class EditPlanner(ICardReaders readers, DeviceState state, PendingChanges changes)
+public sealed class EditPlanner(ICardReaders readers, Menus menus, PendingChanges changes)
 {
     private const int MaxBytes = 1024 * 1024;
     private static readonly byte[] ByteOrderMark = [0xEF, 0xBB, 0xBF];
@@ -30,7 +30,10 @@ public sealed class EditPlanner(ICardReaders readers, DeviceState state, Pending
 
         return await changes.AddAsync(
             $"{(bytes is null ? "Create" : "Edit")} {path}: {count}",
-            TextDiff.Unified(SecretMask.Mask(before), SecretMask.Mask(after)),
+            [
+                .. TextDiff.Unified(SecretMask.Mask(before), SecretMask.Mask(after)),
+                .. await menus.PlanNotesAsync(reader.OverUsb, ct),
+            ],
             [path],
             reader.OverUsb,
             verify: async (context, token) =>
@@ -39,7 +42,7 @@ public sealed class EditPlanner(ICardReaders readers, DeviceState state, Pending
                 if (!(now is null ? bytes is null : bytes is not null && now.AsSpan().SequenceEqual(bytes)))
                     throw new AnbernicException(ErrorKind.Refused,
                         $"{path} has changed since the edit was planned. Plan it again.");
-                await state.EnsureInMenusAsync(token);
+                await menus.EnsureAsync(context, token);
             },
             apply: async (context, token) =>
             {

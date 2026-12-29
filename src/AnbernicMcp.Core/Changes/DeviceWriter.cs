@@ -19,6 +19,8 @@ public sealed class DeviceWriter(DashboardClient client, BackupStore backups) : 
     // What is written over the dashboard is looked at over it too.
     private readonly DashboardReader _dashboard = new(client);
 
+    public bool WifiMissed => false;
+
     public Task EnsureReadyAsync(CancellationToken ct) => client.EnsureUnlockedAsync(ct);
 
     public Task RemoveFileAsync(DevicePath file, CancellationToken ct) => client.RemoveFileAsync(file, ct);

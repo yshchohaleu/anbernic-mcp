@@ -12,7 +12,11 @@ public sealed record TransferProgress(long Done, long Total, string Message);
 /// <summary>What a change is checked and made with: how it is written, and a reader of the kind it was planned with.
 /// </summary>
 public sealed record ApplyContext(
-    string ChangeId, IProgress<TransferProgress>? Progress, IChangeWriter Writer, ICardReader Reader, bool OverUsb);
+    string ChangeId, IProgress<TransferProgress>? Progress, IChangeWriter Writer, ICardReader Reader, bool OverUsb)
+{
+    /// <summary>What Wi-Fi was to be asked and could not be. It is said with the result.</summary>
+    public ISet<string> NotChecked { get; } = new SortedSet<string>(StringComparer.Ordinal);
+}
 
 public sealed record PlannedChange(string Id, string Summary, IReadOnlyList<string> Details, DateTimeOffset ExpiresAt);
 
@@ -109,7 +113,11 @@ public sealed class PendingChanges(TimeProvider time, IChangeRouter router, ICar
             try
             {
                 var result = await entry.Apply(context, ct);
-                return result + (route.OverUsb ? " Done over the USB cable." : " Done over Wi-Fi.") + why;
+                if (writer.WifiMissed) context.NotChecked.Add("that the files are as the cable showed them");
+                var missed = context.NotChecked.Count == 0
+                    ? ""
+                    : $" Wi-Fi did not answer, so it was not checked {string.Join(" or ", context.NotChecked)}.";
+                return result + (route.OverUsb ? " Done over the USB cable." : " Done over Wi-Fi.") + why + missed;
             }
             catch (AnbernicException e) when (route.OverUsb)
             {

@@ -8,6 +8,9 @@ public interface IChangeWriter : IAsyncDisposable
     /// <summary>Throws when nothing can be written this way yet, as when the handheld is locked.</summary>
     Task EnsureReadyAsync(CancellationToken ct);
 
+    /// <summary>Whether something was taken on the cable's word because Wi-Fi did not answer.</summary>
+    bool WifiMissed { get; }
+
     /// <summary>Writes one file, keeping a copy on the PC of what it replaces.</summary>
     Task ReplaceAsync(DevicePath file, byte[] content, CancellationToken ct);
 

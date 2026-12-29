@@ -10,7 +10,7 @@ namespace AnbernicMcp.Removal;
 /// unless told not to, then removes it.
 /// </summary>
 public sealed class RemovalPlanner(
-    ICardReaders readers, DeviceState state, BackupStore backups, PendingChanges changes,
+    ICardReaders readers, Menus menus, BackupStore backups, PendingChanges changes,
     TimeSpan? renewEvery = null)
 {
     private const int MaxListed = 500;
@@ -44,15 +44,15 @@ public sealed class RemovalPlanner(
             string.Join(", ", selected.Named.Select(path => path.Relative));
 
         // Run before anything is copied or removed: the card may have changed, or a game may have been started.
-        async Task Unchanged(ICardReader cards, CancellationToken token)
+        async Task Unchanged(ApplyContext context, CancellationToken token)
         {
-            await state.EnsureInMenusAsync(token);
+            await menus.EnsureAsync(context, token);
 
             // The listing comes last, so that nothing written while the menus were awaited goes unseen.
             Selection now;
             try
             {
-                now = await SelectAsync(cards, card, asked, token);
+                now = await SelectAsync(context.Reader, card, asked, token);
             }
             catch (AnbernicException e) when (e.Kind == ErrorKind.NotFound)
             {
@@ -65,17 +65,17 @@ public sealed class RemovalPlanner(
 
         return await changes.AddAsync(
             summary,
-            Details(selected, keepCopy),
+            [.. Details(selected, keepCopy), .. await menus.PlanNotesAsync(reader.OverUsb, ct)],
             [.. selected.Files.Select(file => file.Path), .. selected.Folders],
             reader.OverUsb,
-            verify: (context, token) => Unchanged(context.Reader, token),
+            verify: Unchanged,
             apply: (context, token) => RemoveAsync(context, card, selected, keepCopy, Unchanged, token),
             ct: ct);
     }
 
     private async Task<string> RemoveAsync(
         ApplyContext context, string card, Selection selected, bool keepCopy,
-        Func<ICardReader, CancellationToken, Task> unchanged, CancellationToken ct)
+        Func<ApplyContext, CancellationToken, Task> unchanged, CancellationToken ct)
     {
         var (writer, reader, progress) = (context.Writer, context.Reader, context.Progress);
         string? copies = null;
@@ -89,7 +89,7 @@ public sealed class RemovalPlanner(
                 complete = true;
 
                 // Copying can take minutes: the card, the game or the session may not be what they were.
-                await unchanged(reader, ct);
+                await unchanged(context, ct);
                 await writer.EnsureReadyAsync(ct);
                 ct.ThrowIfCancellationRequested();
             }

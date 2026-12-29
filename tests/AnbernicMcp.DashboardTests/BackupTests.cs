@@ -41,7 +41,7 @@ public class BackupTests(DashboardFixture dashboard) : IAsyncLifetime
         time ??= TimeProvider.System;
         var store = new BackupStore(_pc, time);
         var cards = new DashboardReaders(client);
-        return new SaveBackups(cards, new CardLayout(), new DeviceState(client, time), store,
+        return new SaveBackups(cards, new CardLayout(), Parts.Menus(client), store,
             new PendingChanges(time, new DashboardRoute(new DeviceWriter(client, store)), cards), time);
     }
 

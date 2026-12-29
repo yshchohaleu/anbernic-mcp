@@ -29,7 +29,7 @@ public class EditTests(DashboardFixture dashboard) : IAsyncLifetime
         var cards = new DashboardReaders(client);
         _changes = new PendingChanges(TimeProvider.System, new DashboardRoute(
             new DeviceWriter(client, new BackupStore(_backups, TimeProvider.System))), cards);
-        _planner = new EditPlanner(cards, new DeviceState(client, TimeProvider.System), _changes);
+        _planner = new EditPlanner(cards, Parts.Menus(client), _changes);
     }
 
     public async ValueTask DisposeAsync()
@@ -234,7 +234,7 @@ public class EditTests(DashboardFixture dashboard) : IAsyncLifetime
         var cards = new DashboardReaders(client);
         var changes = new PendingChanges(TimeProvider.System, new DashboardRoute(
             new DeviceWriter(client, new BackupStore(notAFolder, TimeProvider.System))), cards);
-        var planner = new EditPlanner(cards, new DeviceState(client, TimeProvider.System), changes);
+        var planner = new EditPlanner(cards, Parts.Menus(client), changes);
         var change = await planner.PlanAsync(SettingsPath, [new("a = 1", "a = 2")], Ct);
 
         var error = await Assert.ThrowsAsync<AnbernicException>(

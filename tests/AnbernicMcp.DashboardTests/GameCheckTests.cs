@@ -18,6 +18,7 @@ public class GameCheckTests(DashboardFixture dashboard) : IAsyncLifetime
             throw new InvalidOperationException("The server went to the internet.");
     }
 
+    private readonly string _pc = Directory.CreateTempSubdirectory("anbernic-check").FullName;
     private GameCheck _check = null!;
 
     public async ValueTask InitializeAsync()
@@ -25,11 +26,16 @@ public class GameCheckTests(DashboardFixture dashboard) : IAsyncLifetime
         await dashboard.ResetCardsAsync();
         var client = await dashboard.UnlockedClientAsync();
         var layout = new CardLayout();
-        _check = new GameCheck(new DashboardReaders(client), new DeviceState(client, TimeProvider.System), layout,
-            new Catalogues(client, layout), new BiosInspector(layout), new PortCatalogue(new NoInternet()));
+        _check = new GameCheck(new DashboardReaders(client), new DeviceState(client, TimeProvider.System),
+            Parts.Wifi(client), layout, Parts.Catalogues(client, layout, _pc), new BiosInspector(layout),
+            new PortCatalogue(new NoInternet()));
     }
 
-    public async ValueTask DisposeAsync() => await dashboard.ResetCardsAsync();
+    public async ValueTask DisposeAsync()
+    {
+        await dashboard.ResetCardsAsync();
+        Directory.Delete(_pc, recursive: true);
+    }
 
     private Task Write(string path, string text) => dashboard.WriteFileAsync(path, Encoding.UTF8.GetBytes(text));
 

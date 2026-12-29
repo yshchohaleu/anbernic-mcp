@@ -64,11 +64,10 @@ public class UsbEditRemoveTests(DashboardFixture dashboard) : IAsyncLifetime
 
     private Task<string> Apply(PlannedChange change) => _changes.ApplyAsync(change.Id, change.Summary, null, Ct);
 
-    private EditPlanner Editor() =>
-        new(new DashboardReaders(_client), new DeviceState(_client, TimeProvider.System), _changes);
+    private EditPlanner Editor() => new(new DashboardReaders(_client), Parts.Menus(_client), _changes);
 
     private RemovalPlanner Remover() =>
-        new(new DashboardReaders(_client), new DeviceState(_client, TimeProvider.System), _store, _changes);
+        new(new DashboardReaders(_client), Parts.Menus(_client), _store, _changes);
 
     private string Replaced() => Assert.Single(Directory.GetDirectories(Path.Combine(_pc, "replaced")));
 

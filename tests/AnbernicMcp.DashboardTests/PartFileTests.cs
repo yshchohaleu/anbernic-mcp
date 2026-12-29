@@ -53,8 +53,8 @@ public class PartFileTests(DashboardFixture dashboard) : IAsyncLifetime
         var disc = Path.Combine(_pc, "d1.chd");
         await File.WriteAllTextAsync(disc, "first disc", Ct);
         var layout = new CardLayout();
-        var planner = new InstallPlanner(new DashboardReaders(_client), layout, new Catalogues(_client, layout),
-            new BiosInspector(layout), _writer, _changes);
+        var planner = new InstallPlanner(new DashboardReaders(_client), layout,
+            Parts.Catalogues(_client, layout, _pc), new BiosInspector(layout), _writer, _changes);
 
         await Apply(await planner.PlanAsync(
             new InstallRequest("PS1", "Crash", [disc], "mmc", null, false, []), Ct));
@@ -70,8 +70,7 @@ public class PartFileTests(DashboardFixture dashboard) : IAsyncLifetime
         await Card($"{folder}/example.ini", "a = 1\n");
         await Card($"{folder}/{Part}", "cut");
         await Card($"{folder}/.keep.part", "not ours");
-        var planner = new EditPlanner(
-            new DashboardReaders(_client), new DeviceState(_client, TimeProvider.System), _changes);
+        var planner = new EditPlanner(new DashboardReaders(_client), Parts.Menus(_client), _changes);
 
         await Apply(await planner.PlanAsync(
             DevicePath.Of("mmc", "MUOS/pickles/settings/example.ini"), [new Replacement("a = 1", "a = 2")], Ct));
@@ -99,7 +98,7 @@ public class PartFileTests(DashboardFixture dashboard) : IAsyncLifetime
         await Card("/mnt/mmc/MUOS/save/file/a.srm", "save a");
         await Card($"/mnt/mmc/MUOS/save/file/{Part}", "cut");
         var saves = new SaveBackups(
-            new DashboardReaders(_client), new CardLayout(), new DeviceState(_client, TimeProvider.System),
+            new DashboardReaders(_client), new CardLayout(), Parts.Menus(_client),
             _store, _changes, TimeProvider.System);
 
         var backup = await saves.CreateAsync(null, Ct);
