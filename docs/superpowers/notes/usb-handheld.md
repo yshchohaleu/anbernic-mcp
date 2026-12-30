@@ -86,3 +86,33 @@ Same handheld and PC, Wi-Fi on. A throwaway program used the server's own cable 
 - **Renames:** 92, on average 36 ms, the longest 44 ms. No call hung.
 - **A refused rename** (to `a:b.txt`): the library raised `COM Error 0x80004005` from `IPortableDeviceProperties.SetValues` and the file kept its name. So this refusal is reported. The library still throws away a plain "no" from a rename, so what a rename did has to be checked by listing.
 - **The library refuses any path over 255 characters,** counted as `\SD1\folder\name`, before the handheld is asked. A name for the file set aside must be cut to fit, and a file whose path is longer cannot be reached over the cable.
+
+## The fixed code on the handheld (2026-12-30)
+
+Same handheld and PC, Wi-Fi on. A throwaway program ran the server's own code as of `3ba0961` (not the published server) on dummy files under `anbernic-usb-test` on SD1, removed afterwards.
+
+| Check | Result |
+|---|---|
+| New files in new folders; 15 replaces of one file; names of 220, 27 and 25 characters (one not English), each replaced twice | **passed**, no `.part` or `.old` left, about 1.4 s a replace |
+| A name the card refuses (`a:b.txt`) | **passed**: the change failed, said nothing was changed, and left nothing behind |
+| The second rename of a replace made to fail by the program | **passed**: the old file was back under its name |
+| That rename and putting the old file back both made to fail | **passed**: both files stayed whole and the message named both; the next change removed the new half and kept the old file; renaming it back restored it |
+| 36 files in two folders copied (29 s), all replaced (52 s), removed with a copy on the PC (8 s) | **passed**, gone over the cable and over Wi-Fi |
+| 183 replaces in a row (213 s) | **passed** |
+| An open connection sees a file another program adds and removes | **passed** 3 times. Once before that it failed with `The handle is invalid` after the other program's delete; not repeated |
+
+**Not tried:** installs and restores through their own planning, the published server itself, and a large folder (the ROM folders on this card hold 14 entries in all), so what the second read of one costs is not known.
+
+### Calls that stall after a delete
+
+Twice a cable call right after a delete took over four minutes and then succeeded:
+
+- **266.8 s** after an old copy was deleted. The next call should have been asking the card's size, which that run did not log; the folder listing after it was fast.
+- **253.0 s** on a delete that came straight after another delete (logged).
+
+The edit that did not return (above) was also the first call after a delete. **The cause is unknown,** and it did not come back on demand: none in 183 replaces or in 30 runs of a new program each replacing once. As the code stands, a stall after the old copy is removed only delays the result, as the new file already has its name. A removal can stall between two files; by reading the code, past 5 minutes it would stop part way.
+
+### Also seen
+
+- **The cable was moved during a run,** just after an old copy had been deleted. The change was complete and Wi-Fi showed no old copy. By reading the code, its result would still have said that the old copy could not be removed: **not fixed.** The next two runs found no handheld on the cable, asked for the code over Wi-Fi and wrote nothing.
+- **Wi-Fi checks often ran out of their 3 seconds** for about a quarter of an hour, so whether a game was running went unchecked, as the results said. Later all of 114 requests answered quickly. **The cause is unknown.** Asking about the game takes over a second at best: the status is read twice, a second apart.
