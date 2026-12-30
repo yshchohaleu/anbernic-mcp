@@ -499,9 +499,9 @@ Needs the person.
 **Files:**
 - Modify: `docs/superpowers/notes/usb-handheld.md`
 
-- [ ] **Step 1:** Publish, and start a new Claude Code session so the new server is used. With Wi-Fi on, run `check_game` once, so the list of systems is kept.
+- [x] **Step 1:** Publish, and start a new Claude Code session so the new server is used. With Wi-Fi on, run `check_game` once, so the list of systems is kept.
 - [ ] **Step 2: Cable in, Wi-Fi off on the handheld, never unlocked:** list and read files, back up the saves, install a small made-up game, edit a text file, restore one save, remove the game. Each plan says `USB cable`, none asks for a code, each result says what was not checked, the card holds what was said, no `.part` is left, and no call waits noticeably.
-- [ ] **Step 3: Cable in, Wi-Fi on:** one edit; nothing is reported as not checked. With a game running, an edit is refused.
-- [ ] **Step 4: Cable out:** plan and apply one edit: the code is asked for and it ends `Done over Wi-Fi.`
-- [ ] **Step 5: Cable in, `ANBERNIC_USB=off`:** goes over Wi-Fi.
-- [ ] **Step 6: Record** results and copy times in the notes and commit them by path. Do not test by pulling the cable.
+- [x] **Step 3: Cable in, Wi-Fi on:** one edit; nothing is reported as not checked. With a game running, an edit is refused.
+- [x] **Step 4: Cable out:** plan and apply one edit: the code is asked for and it ends `Done over Wi-Fi.`
+- [x] **Step 5: Cable in, `ANBERNIC_USB=off`:** goes over Wi-Fi.
+- [x] **Step 6: Record** results and copy times in the notes and commit them by path. Do not test by pulling the cable.

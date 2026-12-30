@@ -43,3 +43,35 @@ Numbered as in the design's "To check on the handheld".
 8. **Wi-Fi off:** with the dashboard not answering, USB listed the 95 save files in 2.7 s and read all of them in 10 s, each at its listed size. The PC is slow to find Wi-Fi silent by itself: the name still resolved and the connection attempt ran about 21 s before failing, so the design's 3 s limit is what keeps the wait short. **passed**
 
 For the library code: `DownloadFile` writes 128 KB pieces; a missing file is `FileNotFoundException`; a refused folder delete is `IOException`.
+
+## The finished server on the handheld (2026-12-30)
+
+Same handheld and PC. The server was built from `0bc07c7` for the first checks and from `f5b4185` after the failure below; the two differ only in the messages about a given-up call. Changes were made to a made-up text file under `MUOS/save/file` and a made-up 32 KB Game Boy game, both removed afterwards.
+
+| Check | Result |
+|---|---|
+| **Cable in, Wi-Fi off, never unlocked:** status, list, read a file and the end of a log | **passed** |
+| Back up the saves (73 files, 55.8 MB) | **passed** |
+| Install the game, which makes its ROMS folder | **passed** |
+| Edit a text file | **failed once** (below), passed on a retry |
+| Restore one save (the made-up one) | **passed** |
+| Remove the game and its folder, keeping a copy on the PC | **passed** |
+| Every plan said USB cable, no code was asked for, every result said what was not checked, no `.part` left | **passed** |
+| No call waits noticeably | **not quite**: the restore took 12.8 s to plan; 4.7 s on a repeat that stops earlier |
+| **Cable in, Wi-Fi on:** an edit | **passed**, nothing reported as unchecked |
+| The same with a game running | **refused**, naming the game; file unchanged |
+| **Cable out:** an edit | asked for the code, then `Done over Wi-Fi.`: **passed** |
+| **Cable in, `ANBERNIC_USB=off`:** list and plan | over Wi-Fi: the plan said so, and with a wrong address nothing answered. No change was applied with it off |
+
+Also seen: files the handheld wrote when a game started showed over the cable at once, on a new connection, and the part file left by the failure was removed over the cable with Wi-Fi off.
+
+### The edit that did not return
+
+With Wi-Fi off, one edit of an existing file deleted the old file, and then a cable call did not return within 5 minutes: the listing that checks the name is free, or the rename onto it. The new contents stayed under the part name and the old file was on the PC, as the message said.
+
+It was **not reproduced**: 16 edits of dummy files by a throwaway program (the bare calls, and the server's own code, also alongside a backup and in new folders) and a retry with the server all passed. Since `f5b4185` the message names the call. **The cause is unknown.** An overwrite deletes before it renames, so if it happens again the file is missing from the card until the change is planned again.
+
+### Copy times
+
+- **Receiving:** 55.8 MB in 73 files took 11 to 14 s.
+- **Sending:** not timed. Only small files were sent, and the time an apply takes includes waiting for the person to approve it.
