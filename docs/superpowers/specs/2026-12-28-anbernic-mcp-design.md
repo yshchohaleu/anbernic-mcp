@@ -1,8 +1,10 @@
 # Anbernic MCP: design
 
-Date: 2026-12-28. Status: approved 2026-12-28. Nothing is built.
+Date: 2026-12-28. Status: approved 2026-12-28. Stage 1 is built; stage 2 is not.
 
-This replaces the first written plan. Dashboard facts were checked against the source at tag `2606.0_Andromeda` (`MustardOS/frontend` `module/muweb.c`, `module/muscreen.c`, `input/common/remote.c`; `MustardOS/internal` `script/`). Port rules come from the PortMaster wiki pages on [packaging](https://portmaster.games/contribute/porting/packaging/) and [build environments](https://portmaster.games/contribute/porting/build-environments/). Nothing has been tried on the handheld.
+This replaces the first written plan. Dashboard facts were checked against the source at tag `2606.0_Andromeda` (`MustardOS/frontend` `module/muweb.c`, `module/muscreen.c`, `input/common/remote.c`; `MustardOS/internal` `script/`). Port rules come from the PortMaster wiki pages on [packaging](https://portmaster.games/contribute/porting/packaging/) and [build environments](https://portmaster.games/contribute/porting/build-environments/).
+
+Changed 2026-12-30, for stage 2: what [the port trial](../notes/port-trial.md) showed on the handheld, and what [the USB design](2026-12-29-anbernic-mcp-usb-design.md) and [the Linux design](2026-12-29-anbernic-mcp-linux-design.md) added after this was written.
 
 ## Why
 
@@ -191,7 +193,9 @@ Claude edits these with its normal file tools, including button mapping (`.gptk`
 | `plan_push_port(name, card?)` | No (reads) | No | Lists the files to send |
 | `plan_button_control(minutes?)` | No | No | Prepares a button window |
 | `press_buttons(steps)` | **Yes**, inside a window | Yes | Presses buttons or combinations, returns a screenshot |
-| `port_status(name)` | No | Yes | Running or not, load, memory, temperature, end of the log, screenshot |
+| `port_status(name)` | No | For the screenshot | Running or not, load, memory, temperature, end of the log, screenshot |
+
+With the handheld on the USB cable, `new_port`, `check_port`, `plan_push_port` and applying a push work without Wi-Fi or a code. Button control, the screen and what is running need Wi-Fi, and opening a button window needs the code even with the cable in.
 
 ### Starting from a similar port
 
@@ -212,6 +216,8 @@ Every check:
 - `GAMEDIR` points at the port's folder, and output goes to `log.txt`.
 - The button map the script names exists and uses known button names.
 - No symbolic links: exFAT cannot hold them.
+- No two names that differ only in letter case, and none the card cannot hold.
+- A program the script starts as `./name` is in the port's folder. Without it the launch fails without a word.
 - Native: the program is 64-bit ARM, its glibc need matches `min_glibc`, and missing libraries are listed.
 - Engine-based: whether the runtime named in `port.json` is on the handheld.
 
@@ -221,9 +227,9 @@ With `for_submission`, also PortMaster's rules: the required files, a screenshot
 
 - `plan_push_port` lists files that are new, changed since the last push, or a different size on the handheld.
 - The script goes to `ROMS/Ports`, the folder to `ports/<name>` on the same card: where the port already is, otherwise SD2 when present, otherwise SD1. The PortMaster listing files (`port.json`, `README.md` and so on) stay on the PC.
-- The rules under "Writing safely" apply, with one difference: a replaced file is not copied back to the PC when it is exactly what the server last pushed.
-- Files under `conf/` are sent only when missing, so settings and saves made on the handheld survive.
-- A script with Windows line endings is refused.
+- The rules under "Writing safely" apply, with one difference: a replaced file is not copied back to the PC when it is exactly what the server last pushed. Only Wi-Fi can tell that: the cable can show an old size and date for a file the handheld has rewritten, so over the cable a copy is always kept.
+- Files under `conf/` are sent only when missing, so settings and saves made on the handheld survive. `log.txt` is never sent.
+- A script with Windows line endings is refused, and so are two names that differ only in letter case.
 
 ### Test runs
 
@@ -236,7 +242,7 @@ With `for_submission`, also PortMaster's rules: the required files, a screenshot
 Safeguards:
 
 - No window, no presses. The window closes when its time is up or the unlock ends.
-- While Yury is using the buttons, the handheld refuses Claude's presses, and the first refusal closes the window.
+- A button pressed or a stick moved on the handheld ends the window. The handheld itself refuses presses only for 1.8 s after a button goes down, and while a stick moves (from source, not observed). So while a window is open the server asks twice a second whether the handheld is being used, and closes the window when it is, or when it could not be asked for 1.8 s. This needs Device Input Priority on (the default); with it off the server refuses button control.
 - Before every press the server lets the screen settle and checks the live picture. When it is hidden (code, password, network profile, proxy, web services) it does not press, so Claude cannot change the dashboard's own security settings.
 - That check depends on Remote View privacy. With privacy off the handheld shows private screens too, so the server refuses button control.
 - It never locks the physical buttons, and never touches volume or brightness.
@@ -245,7 +251,7 @@ Safeguards:
 
 ### Performance
 
-`port_status` samples the handheld's load, memory and temperature. The dashboard has no frame rate; a game that prints its own can be read from `log.txt`.
+`port_status` samples the handheld's load, memory and temperature. The dashboard has no frame rate; a game that prints its own can be read from `log.txt`. The log is read over Wi-Fi when it answers, because the cable can cut short a file that is still being written. muOS's play record says `error` for every 64-bit port, so a run is not judged by it.
 
 ## Unlocking
 
@@ -280,7 +286,7 @@ Each message says what to do next: handheld unreachable (asleep, Wi-Fi or dashbo
 | `GET /state/status.json`, `/state/detail.json` | Status, refreshed every 5 seconds |
 | `POST /api/screen`, `GET /api/screen`, `GET /api/screen/image` | New screenshot, at most one per 10 seconds |
 | `GET /api/screen/live` | A current frame, or "hidden", when Remote View is Live |
-| `GET /api/input`, `POST /api/input/{button}` | Button control ready or in use; press and release |
+| `GET /api/input`, `POST /api/input/{button}`, `POST /api/input/clear` | Button control ready or in use; press and release; let everything go |
 | `GET /api/tools/core/core.json` | Systems, folder names, default cores, BIOS |
 
 Writes to `system` also send `X-muOS-System-Write: confirm`.
@@ -297,13 +303,17 @@ Writes to `system` also send `X-muOS-System-Write: confirm`.
 - The PortMaster cache has the expected name.
 - The desktop app's permission prompt shows the summary line.
 
-**First task of stage 2**, a trial that can change the design:
+**First task of stage 2**, tried 2026-12-30 ([notes](../notes/port-trial.md)):
 
-- Remote presses reach a running port, including select+start.
-- Using the physical buttons blocks remote presses.
-- A port can be found and launched from screenshots.
-- A pushed script, and a program built on Ubuntu 22.04, run from the card.
-- Where PortMaster keeps its runtimes.
+| Question | Answer |
+|---|---|
+| Do remote presses reach a running port, including select+start? | Yes. The first try to quit did nothing, cause unknown; later ones quit it. |
+| Do the physical buttons block remote presses? | Only for 1.8 s after each press, from source. Not observed. |
+| Can a port be found and launched from screenshots? | Open: not said whether the port was started from the page. |
+| Do a script and a program built on Ubuntu 22.04 run from the card? | Yes, from an exFAT card, copied over the cable. |
+| Where does PortMaster keep its runtimes? | `mmc/MUOS/PortMaster/libs/`. |
+
+**Also open:** whether the live picture is served on the handheld. The browser used in the trial could not show it, and every press depends on it.
 
 ## What changed from the first plan
 
@@ -336,7 +346,8 @@ Stage 2:
 - Button control requires Remote View set to Live, so each press is checked against the current screen.
 - Native builds use an emulated Ubuntu 22.04 container with no network, 64-bit only.
 - `new_port` does not download from PortMaster, in line with "never downloads games".
-- Pushes don't keep copies of files the server itself put there.
+- Pushes don't keep copies of files the server itself put there, where Wi-Fi can tell.
+- The server watches the handheld's buttons while a window is open, and closes it on the first use (2026-12-30).
 
 ## Left to the builder
 
