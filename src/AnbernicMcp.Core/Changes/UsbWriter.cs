@@ -27,7 +27,8 @@ public sealed class UsbWriter(IUsbCards cards, WifiCheck wifi, DashboardClient c
 
     private readonly DashboardReader _dashboard = new(client);
     // Never disposed: that would close the connection, which is the writer's to close.
-    private readonly UsbReader _usb = new(_ => Task.FromResult<IUsbCards?>(cards), new DashboardReader(client));
+    private readonly UsbReader _usb =
+        new(_ => Task.FromResult<IUsbCards?>(cards), new DashboardReader(client), wifi);
 
     private readonly List<DevicePath> _leftovers = [];
 
@@ -159,7 +160,8 @@ public sealed class UsbWriter(IUsbCards cards, WifiCheck wifi, DashboardClient c
 
         if (listed is not null) await cards.DeleteEmptyFolderAsync(folder, ct);
         // "Not there" means gone only while the card itself still is.
-        else if (await _usb.BrowseAsync(DevicePath.Of(folder.Root), ct) is null)
+        else if (cards.Capacity(folder.Root) is null ||
+                 await cards.ListAsync(DevicePath.Of(folder.Root), ct) is null)
             throw new AnbernicException(ErrorKind.NotFound,
                 $"The storage {folder.Root} is not available on the handheld.");
 
@@ -245,7 +247,10 @@ public sealed class UsbWriter(IUsbCards cards, WifiCheck wifi, DashboardClient c
     // The cable lists the whole part files. The dashboard, when it answers, shows the half ones too.
     private async Task RemovePartsInAsync(DevicePath folder, CancellationToken ct)
     {
-        var listed = (await DeviceWriter.PartFilesAsync(_usb, folder, ct)).Select(part => part.Name).ToList();
+        var listed = (await cards.ListAsync(folder, ct) ?? [])
+            .Where(entry => !entry.IsDirectory && PartFile.Is(entry.Name))
+            .Select(entry => entry.Name)
+            .ToList();
         IReadOnlyList<string> shown = [];
         await AskAsync(async limit =>
         {
@@ -341,7 +346,7 @@ public sealed class UsbWriter(IUsbCards cards, WifiCheck wifi, DashboardClient c
     // renaming would move a whole one out of the way as readily as a file.
     private async Task<DevicePath?> FindFileAsync(DevicePath file, CancellationToken ct)
     {
-        if (await _usb.FindAsync(file, ct) is not { } there) return null;
+        if (await ListedAsync(file, ct) is not { } there) return null;
         if (there.IsDirectory) throw new AnbernicException(ErrorKind.Refused, $"{file} is a folder.");
 
         return file.Parent!.Combine(there.Name);
@@ -425,7 +430,7 @@ public sealed class UsbWriter(IUsbCards cards, WifiCheck wifi, DashboardClient c
         try
         {
             await cards.DeleteFileAsync(aside, CancellationToken.None);
-            if (await _usb.FindAsync(aside, CancellationToken.None) is null) return;
+            if (await ListedAsync(aside, CancellationToken.None) is null) return;
         }
         catch (AnbernicException)
         {
@@ -463,8 +468,8 @@ public sealed class UsbWriter(IUsbCards cards, WifiCheck wifi, DashboardClient c
         var stayed = new List<DevicePath>();
         try
         {
-            var listing = await _usb.BrowseAsync(folder, ct);
-            stayed.AddRange(paths.Where(path => listing?.Find(path) is not null));
+            var listed = await cards.ListAsync(folder, ct) ?? [];
+            stayed.AddRange(paths.Where(path => Named(listed, path.Name) is not null));
         }
         catch (AnbernicException)
         {
@@ -483,13 +488,21 @@ public sealed class UsbWriter(IUsbCards cards, WifiCheck wifi, DashboardClient c
         return stayed;
     }
 
+    // Whether something is there, and under which name, is told by a listing without asking about each item.
+    private async Task<UsbEntry?> ListedAsync(DevicePath path, CancellationToken ct) =>
+        await cards.ListAsync(path.Parent!, ct) is { } listed ? Named(listed, path.Name) : null;
+
+    private static UsbEntry? Named(IReadOnlyList<UsbEntry> listed, string name) =>
+        listed.FirstOrDefault(entry => entry.Name == name)
+        ?? listed.FirstOrDefault(entry => entry.Name.Equals(name, StringComparison.OrdinalIgnoreCase));
+
     /// <summary>Null when neither the cable nor the dashboard can say.</summary>
     private async Task<bool?> StillThereAsync(DevicePath path, CancellationToken ct)
     {
         bool? listed = null;
         try
         {
-            listed = await _usb.FindAsync(path, ct) is not null;
+            listed = await ListedAsync(path, ct) is not null;
         }
         catch (AnbernicException)
         {

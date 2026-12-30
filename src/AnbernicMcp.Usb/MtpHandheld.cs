@@ -1,9 +1,14 @@
+using System.Buffers.Binary;
 using AnbernicMcp.Device;
 using MediaDevices;
 
 namespace AnbernicMcp.Usb;
 
 /// <summary>The handheld on a USB cable, as Windows shows it when its USB function is MTP.</summary>
+/// <remarks>
+/// The library tells names, and changes the card. Sizes, dates, free room and the contents of files are asked of the
+/// handheld itself (<see cref="MtpRequests"/>), for Windows remembers them as it first saw them.
+/// </remarks>
 public sealed class MtpHandheld : IUsbHandheld
 {
     private const string DeviceId = "VID_1D6B&PID_0100";
@@ -14,27 +19,33 @@ public sealed class MtpHandheld : IUsbHandheld
     private static readonly TimeSpan Opening = TimeSpan.FromSeconds(30);
     private static readonly TimeSpan Closing = TimeSpan.FromSeconds(10);
 
+    // What is asked for at a time of a file. The handheld holds a file open for one request, so one no longer than
+    // this comes whole from one version of it, even if it is replaced meanwhile.
+    private const int Piece = 32 * 1024 * 1024;
+
     // Planning and applying hold the cable twice at once, and closing one hold must not cut the other.
-    private readonly SharedConnection<MediaDevice> _connection;
+    private readonly SharedConnection<Link> _connection;
 
     private readonly UsbCalls _calls = new();
 
-    public MtpHandheld() => _connection = new SharedConnection<MediaDevice>(CloseAsync);
+    public MtpHandheld() => _connection = new SharedConnection<Link>(CloseAsync);
 
     public async Task<IUsbCards?> OpenAsync(CancellationToken ct)
     {
-        Task<MediaDevice?> Open() => _calls.RunAsync("opening the connection", Find, Opening, ct);
+        Task<Link?> Open() => _calls.RunAsync("opening the connection", Find, Opening, ct);
         return await _connection.TakeAsync(Open, ct) is { } held ? new Cards(held, _calls) : null;
     }
 
-    private static MediaDevice? Find()
+    private sealed record Link(MediaDevice Device, MtpRequests Requests);
+
+    private static Link? Find()
     {
         foreach (var device in MediaDeviceManager.Instance.GetDevices() ?? [])
         {
             if (device.DeviceId.Contains(DeviceId, StringComparison.OrdinalIgnoreCase))
             {
                 device.Connect();
-                if (Maker.Equals(device.Manufacturer, StringComparison.OrdinalIgnoreCase)) return device;
+                if (Maker.Equals(device.Manufacturer, StringComparison.OrdinalIgnoreCase)) return Joined(device);
 
                 device.Disconnect();
             }
@@ -45,12 +56,27 @@ public sealed class MtpHandheld : IUsbHandheld
         return null;
     }
 
-    private async Task CloseAsync(MediaDevice device)
+    private static Link Joined(MediaDevice device)
     {
-        void Close()
+        try
+        {
+            return new Link(device, new MtpRequests(device.DeviceId));
+        }
+        catch
         {
             device.Disconnect();
             device.Dispose();
+            throw;
+        }
+    }
+
+    private async Task CloseAsync(Link link)
+    {
+        void Close()
+        {
+            link.Requests.Dispose();
+            link.Device.Disconnect();
+            link.Device.Dispose();
         }
 
         // Behind a call that has had no answer this one would wait too, so it is left to happen when it can.
@@ -79,9 +105,10 @@ public sealed class MtpHandheld : IUsbHandheld
     /// Each call to the library either only looks or does one thing to the card: one that gets no answer may still
     /// run later, and must not then go on to change something.
     /// </remarks>
-    private sealed class Cards(SharedConnection<MediaDevice>.Held held, UsbCalls calls) : IUsbCards
+    private sealed class Cards(SharedConnection<Link>.Held held, UsbCalls calls) : IUsbCards
     {
-        private readonly MediaDevice _device = held.Value;
+        private readonly MediaDevice _device = held.Value.Device;
+        private readonly MtpRequests _requests = held.Value.Requests;
 
         public string Manufacturer => _device.Manufacturer ?? "";
 
@@ -89,8 +116,10 @@ public sealed class MtpHandheld : IUsbHandheld
 
         public long? Capacity(string card) => Now($"asking for the size of {card}", () => Drive(card)?.TotalSize);
 
-        public long? FreeBytes(string card) =>
-            Now($"asking for the free space on {card}", () => Drive(card)?.AvailableFreeSpace);
+        public long? FreeBytes(string card) => Now($"asking for the free space on {card}", () =>
+            Drive(card)?.RootDirectory is { } root
+                ? MtpData.FreeBytes(_requests.Ask(MtpRequests.GetStorageInfo, MtpData.Handle(root.Id)))
+                : (long?)null);
 
         public Task<IReadOnlyList<UsbEntry>?> ListAsync(DevicePath folder, CancellationToken ct) =>
             SteadyListing.ReadAsync(folder.ToString(), () => calls.RunAsync<IReadOnlyList<UsbEntry>?>(
@@ -102,10 +131,37 @@ public sealed class MtpHandheld : IUsbHandheld
                         : null;
                 }, Allowance, ct));
 
-        public Task DownloadAsync(
-            DevicePath file, Stream destination, IProgress<long>? received, CancellationToken ct) =>
-            calls.CopyAsync(
-                $"receiving {file}", destination, to => _device.DownloadFile(On(file), to), received, Allowance, ct);
+        public Task<UsbEntry> AskAsync(DevicePath folder, UsbEntry listed, CancellationToken ct) =>
+            calls.RunAsync($"asking about {folder}/{listed.Name}", () =>
+            {
+                var now = Info(listed.Id, listed.Name, $"{folder}/{listed.Name}");
+                return listed with
+                {
+                    Bytes = listed.IsDirectory ? 0 : Size(now, listed.Id),
+                    Modified = Utc(now.Modified),
+                };
+            }, Allowance, ct);
+
+        public async Task<long> DownloadAsync(
+            DevicePath file, Stream destination, IProgress<long>? received, CancellationToken ct)
+        {
+            long size = 0;
+            await calls.CopyAsync($"receiving {file}", destination, to =>
+            {
+                // The library is asked only which object it is: its own copy stops at the size Windows remembers.
+                var item = _device.GetFileInfo(On(file));
+                if (item.Attributes.HasFlag(MediaFileAttributes.Directory))
+                    throw new FileNotFoundException($"{file} is a folder.");
+
+                size = Size(Info(item.Id, item.Name, file.ToString()), item.Id);
+                var handle = MtpData.Handle(item.Id);
+                MtpData.CopyToEnd(
+                    at => _requests.Ask(
+                        MtpRequests.GetPartialObject64, handle, (uint)at, (uint)(at >> 32), Piece),
+                    Piece, to);
+            }, received, Allowance, ct);
+            return size;
+        }
 
         public async Task CreateFolderAsync(DevicePath folder, CancellationToken ct)
         {
@@ -175,6 +231,20 @@ public sealed class MtpHandheld : IUsbHandheld
             return true;
         }, Allowance, ct);
 
+        // What the handheld itself says of the object that Windows lists under a name.
+        private MtpObject Info(string id, string name, string path)
+        {
+            var now = MtpData.ObjectInfo(_requests.Ask(MtpRequests.GetObjectInfo, MtpData.Handle(id)));
+            return now.Name.Equals(name, StringComparison.OrdinalIgnoreCase)
+                ? now
+                : throw Refused(
+                    $"Windows and the handheld do not agree on which {path} is. " +
+                    "Unplug the cable and plug it in again.");
+        }
+
+        private long Size(MtpObject now, string id) => now.Bytes ?? BinaryPrimitives.ReadInt64LittleEndian(
+            _requests.Ask(MtpRequests.GetObjectPropValue, MtpData.Handle(id), MtpRequests.ObjectSize));
+
         private T Now<T>(string what, Func<T> call) =>
             calls.RunAsync(what, call, Allowance, CancellationToken.None).GetAwaiter().GetResult();
 
@@ -207,7 +277,7 @@ public sealed class MtpHandheld : IUsbHandheld
         private static UsbEntry Entry(MediaFileSystemInfo item)
         {
             var folder = item.Attributes.HasFlag(MediaFileAttributes.Directory);
-            return new UsbEntry(item.Name, folder, folder ? 0 : (long)item.Length, Utc(item.LastWriteTime));
+            return new UsbEntry(item.Name, folder, folder ? 0 : (long)item.Length, Utc(item.LastWriteTime), item.Id);
         }
 
         // USB gives the time on the handheld's clock and no zone. The handheld and the PC are taken to share one.

@@ -16,6 +16,11 @@ public sealed class DashboardReader(DashboardClient client) : ICardReader
 
     public Task<Listing?> BrowseAsync(DevicePath folder, CancellationToken ct) => client.BrowseAsync(folder, ct);
 
+    public Task<FileEntry?> FindAsync(DevicePath path, CancellationToken ct) => this.FindListedAsync(path, ct);
+
+    public async Task<int?> CountAsync(DevicePath folder, CancellationToken ct) =>
+        (await client.BrowseAsync(folder, ct))?.Items.Count;
+
     public Task DownloadAsync(
         DevicePath file, Stream destination, CancellationToken ct, IProgress<long>? received = null) =>
         client.DownloadAsync(file, destination, ct, received);

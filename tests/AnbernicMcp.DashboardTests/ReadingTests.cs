@@ -73,6 +73,10 @@ public class ReadingTests(DashboardFixture dashboard) : IAsyncLifetime
 
         public Task<Listing?> BrowseAsync(DevicePath folder, CancellationToken ct) => Inner.BrowseAsync(folder, ct);
 
+        public Task<FileEntry?> FindAsync(DevicePath path, CancellationToken ct) => Inner.FindAsync(path, ct);
+
+        public Task<int?> CountAsync(DevicePath folder, CancellationToken ct) => Inner.CountAsync(folder, ct);
+
         public Task DownloadAsync(
             DevicePath file, Stream destination, CancellationToken ct, IProgress<long>? received = null) =>
             Inner.DownloadAsync(file, destination, ct, received);

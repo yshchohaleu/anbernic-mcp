@@ -71,7 +71,7 @@ public sealed class ChangeRouter(
         if (!await wifi.AnswersAsync(ct)) return null;
 
         // Never disposed: the connection is the writer's to close.
-        var usb = new UsbReader(_ => Task.FromResult<IUsbCards?>(cards), _dashboard);
+        var usb = new UsbReader(_ => Task.FromResult<IUsbCards?>(cards), _dashboard, wifi);
         // A half file is one the cable does not see. The writer deals with those.
         var paths = footprint.Where(path => !PartFile.Is(path.Name)).ToList();
 

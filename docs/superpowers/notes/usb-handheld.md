@@ -116,3 +116,31 @@ The edit that did not return (above) was also the first call after a delete. **T
 
 - **The cable was moved during a run,** just after an old copy had been deleted. The change was complete and Wi-Fi showed no old copy. By reading the code, its result would still have said that the old copy could not be removed: **not fixed.** The next two runs found no handheld on the cable, asked for the code over Wi-Fi and wrote nothing.
 - **Wi-Fi checks often ran out of their 3 seconds** for about a quarter of an hour, so whether a game was running went unchecked, as the results said. Later all of 114 requests answered quickly. **The cause is unknown.** Asking about the game takes over a second at best: the status is read twice, a second apart.
+
+## Windows keeps what it first saw of a file
+
+Found and fixed 2026-12-30, same handheld and PC.
+
+A play record that muOS had rewritten read over USB as 1430 bytes ending mid-object. The dashboard gave 2995, complete. The cable listed it as 1430 bytes with a date older than the rewrites.
+
+- **Windows' MTP driver keeps an object's size and date, and a card's free room,** from when it first saw them, for as long as the handheld is on the cable, across connections. Opening with its cache off made no difference. Its own copy of a file stops at the size it keeps.
+- **The handheld does not tell it of a file replaced by rename.** Read from the source of uMTP-Responder, which muOS's `mumtp` is based on; `mumtp`'s own source is not public. A file written in place is told of, and its size showed fresh.
+- **Asked itself, the handheld answers with what is there now:** GetObjectInfo, GetPartialObject64 and GetStorageInfo, sent through Windows' MTP pass-through. What Windows names `o1F` is the object with handle 0x1F, and `sFFFF0001` the storage.
+- GetObjectInfo takes about 22 ms. The handheld answers GetObjectPropList but ignores a depth of 1, so a folder cannot be asked about at once.
+- A file replaced by a shorter one was wrong the other way, and the free room was off by 1.5 MB.
+
+Before the fix this could lose data. In tests against a stand-in that remembers as Windows does, an edit wrote the cut-off text back, and a removal kept a cut-off copy and then deleted the file.
+
+With the fixed code on the handheld, by a throwaway program:
+
+| What was done | Result |
+|---|---|
+| The rewritten record read | **passed**: 2995 bytes, complete |
+| A 180 MB file read in requests of 32 MB | **passed**: the same bytes as Windows' copy, 23.4 s against 22.9 s |
+| A read given up after 2 s | **passed**: back after 4.3 s, and the cable answered afterwards |
+| A file created, replaced by a longer and by a shorter one, and a 300 KB file copied, under `anbernic-usb-test` | **passed**, all removed |
+| Every item listed, folder by folder, until the program's time limit | **passed**: 8099 items in 680 folders, none refused; 4 sizes that Windows had wrong |
+
+**Cost:** with Wi-Fi off, listing a folder now takes about 22 ms a file more: some 36 s for the largest seen, of 1555 files. With Wi-Fi on, a folder of more than 100 is compared with the dashboard and only what differs is asked about.
+
+**Not tried on the handheld:** the comparison with the dashboard, and the published server.

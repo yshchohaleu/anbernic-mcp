@@ -313,6 +313,48 @@ public class UsbEditRemoveTests(DashboardFixture dashboard) : IAsyncLifetime
         Assert.Equal("x.chd", await Names(Ps));
     }
 
+    // What Windows saw of a file before the handheld replaced it.
+    private async Task SeenByWindows(DevicePath folder)
+    {
+        await using var cards = (await _usb.OpenAsync(Ct))!;
+        await cards.ListAsync(folder, Ct);
+    }
+
+    // The copy is all that is left of it.
+    [Fact]
+    public async Task A_replaced_file_is_copied_whole_before_it_is_removed()
+    {
+        await Card($"{Ps}/Game.chd", "old");
+        await SeenByWindows(DevicePath.Of("mmc", "ROMS/PS"));
+        await Card($"{Ps}/Game.chd", "new and longer");
+        var readers = new ThroughCable(_usb, _client);
+        var changes = new PendingChanges(TimeProvider.System, new CableRoute(_usb, _client, _store), readers);
+        var remover = new RemovalPlanner(readers, Parts.Menus(_client), _store, changes);
+
+        var change = await remover.PlanAsync("mmc", ["ROMS/PS/Game.chd"], keepCopy: true, Ct);
+        await changes.ApplyAsync(change.Id, change.Summary, null, Ct);
+
+        var copy = Assert.Single(Directory.GetFiles(_pc, "Game.chd", SearchOption.AllDirectories));
+        Assert.Equal("new and longer", await File.ReadAllTextAsync(copy, Ct));
+        Assert.Equal("x.chd", await Names(Ps));
+    }
+
+    [Fact]
+    public async Task An_edit_of_a_replaced_file_keeps_all_of_it()
+    {
+        await Card(Settings, "a = 1\n");
+        await SeenByWindows(SettingsPath.Parent!);
+        await Card(Settings, "a = 1\nb = 2\n");
+        var readers = new ThroughCable(_usb, _client);
+        var changes = new PendingChanges(TimeProvider.System, new CableRoute(_usb, _client, _store), readers);
+        var editor = new EditPlanner(readers, Parts.Menus(_client), changes);
+
+        var change = await editor.PlanAsync(SettingsPath, [new("a = 1", "a = 3")], Ct);
+        await changes.ApplyAsync(change.Id, change.Summary, null, Ct);
+
+        Assert.Equal("a = 3\nb = 2\n", await OnCard(Settings));
+    }
+
     private sealed class Messages : IProgress<TransferProgress>
     {
         public List<string> Seen { get; } = [];

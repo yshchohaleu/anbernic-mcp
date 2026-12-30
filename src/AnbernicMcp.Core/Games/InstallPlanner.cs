@@ -208,7 +208,7 @@ public sealed class InstallPlanner(
             foreach (var item in names)
             {
                 var path = DevicePath.Of(candidate, $"ROMS/{item.Name}");
-                found.Add(new Folder(path, (await reader.BrowseAsync(path, ct))?.Items.Count ?? 0));
+                found.Add(new Folder(path, await reader.CountAsync(path, ct) ?? 0));
             }
         }
 

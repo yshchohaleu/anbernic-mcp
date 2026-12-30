@@ -42,6 +42,7 @@ internal sealed class ContainerUsb(DashboardFixture dashboard) : IUsbHandheld
     /// <summary>What arrives of a file that is being downloaded, with nothing said about the rest.</summary>
     public Func<byte[], byte[]> Received { get; set; } = bytes => bytes;
 
+    /// <summary>What the cable tells of a folder, and of one item when the handheld is asked about it.</summary>
     public Func<DevicePath, IReadOnlyList<UsbEntry>, IReadOnlyList<UsbEntry>> Listed { get; set; } =
         (_, entries) => entries;
 
@@ -58,6 +59,15 @@ internal sealed class ContainerUsb(DashboardFixture dashboard) : IUsbHandheld
     public Func<string, DevicePath, bool>? Stuck { get; set; }
 
     private Func<Task>? _stuck;
+
+    /// <summary>The items the handheld itself was asked about.</summary>
+    public List<string> Asked { get; } = [];
+
+    // As Windows does, the size and date of each file are remembered from when it is first listed, or from what was
+    // sent, for as long as the handheld is on the cable: it does not say when one file is replaced by another. Only
+    // what is asked of the handheld itself is as it is now.
+    private readonly Dictionary<string, (long Bytes, DateTimeOffset Modified)> _remembered =
+        new(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>The stuck call is carried out at last.</summary>
     public async Task AnswerAsync()
@@ -142,7 +152,20 @@ internal sealed class ContainerUsb(DashboardFixture dashboard) : IUsbHandheld
 
         public long? FreeBytes(string card) => free.TryGetValue(card, out var bytes) ? bytes : null;
 
-        public async Task DownloadAsync(
+        public async Task<UsbEntry> AskAsync(DevicePath folder, UsbEntry listed, CancellationToken ct)
+        {
+            usb.EnsureFree();
+            var path = folder.Combine(listed.Name);
+            var there = Seen(await TreeAsync(folder.Root), path);
+            usb.Asked.Add(path.ToString());
+            IReadOnlyList<UsbEntry> now = there is null
+                ? []
+                : [listed with { Bytes = there.IsDirectory ? 0 : there.Bytes, Modified = there.Modified }];
+            return usb.Listed(folder, now).FirstOrDefault(entry => entry.Name == listed.Name)
+                ?? throw Refused($"{path} is no longer there.");
+        }
+
+        public async Task<long> DownloadAsync(
             DevicePath file, Stream destination, IProgress<long>? received, CancellationToken ct)
         {
             usb.EnsureFree();
@@ -150,7 +173,9 @@ internal sealed class ContainerUsb(DashboardFixture dashboard) : IUsbHandheld
             if (Seen(tree, file) is not { IsDirectory: false } there)
                 throw new AnbernicException(ErrorKind.NotFound, $"The USB cable: there is no file {file}.");
 
-            var bytes = usb.Received((await usb.Read($"{Mount(file.Root)}/{there.Path}"))!);
+            var bytes = (await usb.Read($"{Mount(file.Root)}/{there.Path}"))!;
+            var size = bytes.LongLength;
+            bytes = usb.Received(bytes);
             try
             {
                 usb.Before?.Invoke("download", file);
@@ -172,6 +197,7 @@ internal sealed class ContainerUsb(DashboardFixture dashboard) : IUsbHandheld
             }
 
             usb.Log.Add($"download {file}");
+            return size;
         }
 
         public async Task<IReadOnlyList<UsbEntry>?> ListAsync(DevicePath folder, CancellationToken ct)
@@ -191,7 +217,12 @@ internal sealed class ContainerUsb(DashboardFixture dashboard) : IUsbHandheld
                                    !item.Path[prefix.Length..].Contains('/') &&
                                    !usb._unseen.Contains($"{folder.Root}/{item.Path}"))
                     .Select(item =>
-                        new UsbEntry(item.Path[prefix.Length..], item.IsDirectory, item.Bytes, item.Modified)),
+                    {
+                        var key = $"{folder.Root}/{item.Path}";
+                        if (!usb._remembered.TryGetValue(key, out var known))
+                            usb._remembered[key] = known = (item.Bytes, item.Modified);
+                        return new UsbEntry(item.Path[prefix.Length..], item.IsDirectory, known.Bytes, known.Modified);
+                    }),
             ]);
         }
 
@@ -235,6 +266,9 @@ internal sealed class ContainerUsb(DashboardFixture dashboard) : IUsbHandheld
 
             await usb.Write(target, usb.Sent(bytes.ToArray()));
             usb._unseen.Remove(file.ToString());
+            // Windows knows what it sent, not what arrived.
+            usb._remembered[file.ToString()] =
+                (length, DateTimeOffset.FromUnixTimeSeconds(DateTimeOffset.UtcNow.ToUnixTimeSeconds()));
             sent?.Report(length);
             usb.Log.Add($"send {file}");
         }
@@ -253,6 +287,8 @@ internal sealed class ContainerUsb(DashboardFixture dashboard) : IUsbHandheld
                 var folder = there.Path.Contains('/') ? there.Path[..(there.Path.LastIndexOf('/') + 1)] : "";
                 await usb.Run(
                     $"mv {Quote($"{Mount(item.Root)}/{there.Path}")} {Quote($"{Mount(item.Root)}/{folder}{newName}")}");
+                if (usb._remembered.Remove($"{item.Root}/{there.Path}", out var known))
+                    usb._remembered[$"{item.Root}/{folder}{newName}"] = known;
                 usb.Log.Add($"rename {item} {newName}");
             });
 
@@ -265,6 +301,7 @@ internal sealed class ContainerUsb(DashboardFixture dashboard) : IUsbHandheld
                 if (there.IsDirectory) throw Refused($"{file} is a folder.");
 
                 await usb.Run($"rm {Quote($"{Mount(file.Root)}/{there.Path}")}");
+                usb._remembered.Remove($"{file.Root}/{there.Path}");
                 usb.Log.Add($"delete {file}");
             });
 
