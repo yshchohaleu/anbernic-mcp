@@ -85,6 +85,9 @@ public class PendingChangesTests
         public Task<IReadOnlyList<string>> CardsAsync(CancellationToken ct) => throw new NotSupportedException();
         public Task<Listing?> BrowseAsync(DevicePath folder, CancellationToken ct) => throw new NotSupportedException();
 
+        public Task<FileEntry?> FindAsync(DevicePath path, CancellationToken ct) => throw new NotSupportedException();
+        public Task<int?> CountAsync(DevicePath folder, CancellationToken ct) => throw new NotSupportedException();
+
         public Task DownloadAsync(
             DevicePath file, Stream destination, CancellationToken ct, IProgress<long>? received = null) =>
             throw new NotSupportedException();

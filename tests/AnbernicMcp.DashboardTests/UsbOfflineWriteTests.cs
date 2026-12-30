@@ -91,6 +91,21 @@ public class UsbOfflineWriteTests(DashboardFixture dashboard) : IAsyncLifetime
             (!answers, !answers, !answers), (copy.WifiMissed, edit.WifiMissed, removal.WifiMissed));
     }
 
+    // Windows knows what it sent, so only the handheld can say what arrived.
+    [Fact]
+    public async Task A_copy_that_arrives_short_is_noticed_with_no_answer()
+    {
+        _usb.Sent = bytes => bytes.Length > 1 ? bytes[..^1] : bytes;
+        await using var writer = await Writer(_silent);
+
+        var error = await Assert.ThrowsAsync<AnbernicException>(
+            () => Copy(writer, [Item("ROMS/PS/a.chd", "new")], Ct));
+
+        Assert.Contains("did not arrive whole", error.Message);
+        Assert.Equal("x.chd", await Names(Ps));
+        Assert.Equal("", await PartFiles());
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

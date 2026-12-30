@@ -58,7 +58,11 @@ public class ChangeRouterTests(DashboardFixture dashboard) : IAsyncLifetime
             new Cable(_usb, client, wifi), client, wifi, _store, new DeviceWriter(client, _store));
     }
 
-    private CableReaders Readers(DashboardClient client) => new(new Cable(_usb, client, Parts.Wifi(client)), client);
+    private CableReaders Readers(DashboardClient client)
+    {
+        var wifi = Parts.Wifi(client);
+        return new CableReaders(new Cable(_usb, client, wifi), client, wifi);
+    }
 
     private PendingChanges Changes(DashboardClient client) => new(TimeProvider.System, Router(client), Readers(client));
 

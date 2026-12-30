@@ -15,7 +15,7 @@ public sealed class CardLayout
         if ((await GetCardsAsync(reader, ct)).Contains(Secondary))
         {
             var folder = DevicePath.Of(Secondary, $"MUOS/{location}");
-            if (await reader.BrowseAsync(folder, ct) is not null) return folder;
+            if (await reader.CountAsync(folder, ct) is not null) return folder;
         }
 
         return DevicePath.Of(Primary, $"MUOS/{location}");

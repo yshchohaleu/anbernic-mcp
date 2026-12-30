@@ -78,6 +78,9 @@ handheld, Claude shows the plan before applying it. Over Wi-Fi it first asks for
 With a Windows PC, the handheld on the cable and USB Function set to **MTP**, what is on SD1 and SD2 is read and
 written over the cable. Neither Wi-Fi nor the code is needed for that. Linux always uses Wi-Fi.
 
+Windows keeps the size and date a file had when it first saw it, so the handheld itself is asked about each file. That
+takes about 2 seconds for every hundred files listed. With Wi-Fi on, folders of more than a hundred are quicker.
+
 Wi-Fi is still needed for `system`, `boot` and `usb`, for screenshots, and for battery, versions and what is running.
 Installing and checking a game need the handheld's list of systems, which only Wi-Fi gives: the last one is kept on
 the PC, so turn Wi-Fi on once.

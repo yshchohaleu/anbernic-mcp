@@ -15,6 +15,14 @@ public interface ICardReader : IAsyncDisposable
     /// <summary>The contents of a folder, or null when there is no such folder.</summary>
     Task<Listing?> BrowseAsync(DevicePath folder, CancellationToken ct);
 
+    /// <summary>One file or folder, or null.</summary>
+    Task<FileEntry?> FindAsync(DevicePath path, CancellationToken ct);
+
+    /// <summary>
+    /// How many items a folder holds, or null when there is no such folder: quicker than listing them.
+    /// </summary>
+    Task<int?> CountAsync(DevicePath folder, CancellationToken ct);
+
     /// <summary>Downloads a whole file, reporting the bytes received so far.</summary>
     Task DownloadAsync(DevicePath file, Stream destination, CancellationToken ct, IProgress<long>? received = null);
 
@@ -35,8 +43,9 @@ public interface ICardReaders
 /// <summary>What any reader can be asked, whichever way it goes.</summary>
 public static class CardReading
 {
-    /// <summary>One file or folder, or null.</summary>
-    public static async Task<FileEntry?> FindAsync(this ICardReader reader, DevicePath path, CancellationToken ct) =>
+    /// <summary>One file or folder, found in the listing of the folder that holds it.</summary>
+    public static async Task<FileEntry?> FindListedAsync(
+        this ICardReader reader, DevicePath path, CancellationToken ct) =>
         path.Parent is { } parent && await reader.BrowseAsync(parent, ct) is { } listing ? listing.Find(path) : null;
 
     /// <summary>The SHA-256 of a file on the handheld, read without holding the file in memory.</summary>
