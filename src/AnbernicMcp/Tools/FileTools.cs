@@ -14,7 +14,8 @@ internal sealed class FileTools(
     private const int MaxItems = 500;
 
     [McpServerTool(Name = "list_files", ReadOnly = true)]
-    [Description("Lists a folder on the handheld with sizes, dates and free space.")]
+    [Description("Lists a folder on the handheld with sizes, dates and free space. mmc and sdcard are read over " +
+                 "the USB cable when the handheld is on it; system, boot and usb need Wi-Fi.")]
     public Task<string> ListFiles(
         [Description("mmc (SD1), sdcard (SD2), usb, system or boot.")] string root,
         [Description("Folder below the root, such as ROMS/PS. Empty for the top.")] string path = "",
@@ -49,7 +50,8 @@ internal sealed class FileTools(
 
     [McpServerTool(Name = "read_file", ReadOnly = true)]
     [Description("Reads a text file or the end of a log from the handheld, at most 100 KB. Passwords and " +
-                 "tokens are shown as ********. Give tail_lines to read the last lines of a log.")]
+                 "tokens are shown as ********. Give tail_lines to read the last lines of a log. mmc and sdcard " +
+                 "are read over the USB cable when the handheld is on it; system, boot and usb need Wi-Fi.")]
     public Task<string> ReadFile(
         [Description("mmc (SD1), sdcard (SD2), usb, system or boot.")] string root,
         [Description("The file below the root.")] string path,

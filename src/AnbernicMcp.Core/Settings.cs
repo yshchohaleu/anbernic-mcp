@@ -1,6 +1,6 @@
 namespace AnbernicMcp;
 
-public sealed record Settings(Uri Url, string BackupDir)
+public sealed record Settings(Uri Url, string BackupDir, bool UseUsb)
 {
     public static Settings FromEnvironment(Func<string, string?> read)
     {
@@ -14,6 +14,8 @@ public sealed record Settings(Uri Url, string BackupDir)
             ? folder
             : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "AnbernicBackups");
 
-        return new Settings(url, backups);
+        var useUsb = !"off".Equals(read("ANBERNIC_USB"), StringComparison.OrdinalIgnoreCase);
+
+        return new Settings(url, backups, useUsb);
     }
 }

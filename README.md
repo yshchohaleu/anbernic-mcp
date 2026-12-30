@@ -1,7 +1,8 @@
 # Anbernic MCP
 
 An MCP server for a Windows or Linux PC that lets Claude work with an Anbernic handheld running MustardOS 2606.0
-"Andromeda", over its Web Dashboard. Claude can look at the handheld, install, fix and remove games and back up saves.
+"Andromeda", over its Web Dashboard and, on Windows, over a USB cable. Claude can look at the handheld, install, fix
+and remove games and back up saves.
 
 Nothing on the handheld changes until you approve it: the `plan_` tools only show what would happen, and the one
 tool that changes it, `apply_change`, asks you every time with a one-line summary. Replaced files are copied to the
@@ -12,6 +13,7 @@ PC first, and so are removed files unless you ask to skip that; the summary then
 - Web Dashboard: **on**
 - Authentication: **on** (changes and screenshots need the six-digit code)
 - Remote View: **on** (for screenshots)
+- Optional, with a Windows PC: USB Function: **MTP** (to work over the cable, see Using it)
 
 ## Build and register
 
@@ -45,6 +47,7 @@ Environment variables, all optional:
 |---|---|---|
 | `ANBERNIC_URL` | `http://muos.local` | The handheld's address, such as `192.168.1.5` |
 | `ANBERNIC_BACKUP_DIR` | `%USERPROFILE%\AnbernicBackups` on Windows, `~/AnbernicBackups` on Linux | Where copies are kept on the PC |
+| `ANBERNIC_USB` | on, on Windows | `off` uses Wi-Fi only, also with the cable in |
 
 To set one, register with `-e`, here on Windows (on Linux, use the program path shown above):
 
@@ -55,7 +58,8 @@ claude mcp add --scope user -e ANBERNIC_URL=192.168.1.5 anbernic -- "$PWD\publis
 ## Using it
 
 Ask in plain words, for example "back up my saves" or "install this game". For anything that changes the
-handheld, Claude asks for the code under **Web Dashboard Code** and then shows the plan before applying it.
+handheld, Claude shows the plan before applying it. Over Wi-Fi it first asks for the code under
+**Web Dashboard Code**.
 
 | Tool | Does |
 |---|---|
@@ -68,6 +72,26 @@ handheld, Claude asks for the code under **Web Dashboard Code** and then shows t
 | `plan_remove` | Prepare removing files or folders from a card, and show every one |
 | `backup_saves`, `list_backups` | Copy saves to the PC |
 | `apply_change` | Carry out a planned change |
+
+### Over the USB cable
+
+With a Windows PC, the handheld on the cable and USB Function set to **MTP**, what is on SD1 and SD2 is read and
+written over the cable. Neither Wi-Fi nor the code is needed for that. Linux always uses Wi-Fi.
+
+Wi-Fi is still needed for `system`, `boot` and `usb`, for screenshots, and for battery, versions and what is running.
+Installing and checking a game need the handheld's list of systems, which only Wi-Fi gives: the last one is kept on
+the PC, so turn Wi-Fi on once.
+
+When Wi-Fi answers, it also checks what the cable is about to do. When it does not, this is not checked, and the plan
+or its result says so:
+
+- **That no game is running.** Close it before you edit, restore or remove: an open game can save over a restored
+  save, or be using files that are being removed.
+- That the handheld on the cable is the one you mean: its maker's name is all there is to go on.
+- That nothing is left of an earlier copy that was stopped part way: the cable does not show half-copied files.
+
+Do not unplug the cable during a copy: in a trial, pulling it crashed the handheld. Set Idle Sleep to off on the
+handheld before a large copy (not tested whether it is needed).
 
 ## Backups
 
@@ -86,8 +110,9 @@ can store them, on Linux too, so the folder can be moved from one to the other.
 - `boot` is never written; `system` only under `share/info/config/`.
 - Removal works on the cards only. It never takes a whole card, a folder at the top of one (such as `ROMS`) or a
   folder directly inside `MUOS`. There is no undo: put things back from the copy.
-- Edits, restores and removals are refused unless the handheld is in its menus. Installing is allowed while you play, also
-  with `overwrite`; do not overwrite the game that is running.
+- Edits, restores and removals are refused unless the handheld is in its menus. Over the cable with Wi-Fi off, this
+  cannot be checked. Installing is allowed while you play, also with `overwrite`; do not overwrite the game that is
+  running.
 - A file already on the handheld with the same size is taken to be installed. Ask for `overwrite` to have the
   contents compared, for example after patching a ROM.
 - `check_game` uses PortMaster's list on the card. Without one it fetches the current list from GitHub, which is

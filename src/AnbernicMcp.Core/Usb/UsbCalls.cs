@@ -1,0 +1,161 @@
+using System.Diagnostics;
+using System.Runtime.ExceptionServices;
+
+namespace AnbernicMcp.Usb;
+
+/// <summary>
+/// Runs the calls of a USB library, which block, copy on a thread of their own and wrap what goes wrong. Every
+/// failure comes out as an AnbernicException, and giving up as an OperationCanceledException.
+/// </summary>
+public static class UsbCalls
+{
+    public static async Task<T> RunAsync<T>(Func<T> call, TimeSpan allowance, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        var work = Task.Run(call, CancellationToken.None);
+        try
+        {
+            return await work.WaitAsync(allowance, ct);
+        }
+        catch (Exception) when (!work.IsCompleted)
+        {
+            Abandon(work);
+            ct.ThrowIfCancellationRequested();
+            throw Failed("the handheld did not answer in time.");
+        }
+        catch (Exception e) when (e is not OperationCanceledException)
+        {
+            throw Translated(e);
+        }
+    }
+
+    /// <summary>
+    /// Runs a copy the library makes from or into <paramref name="data"/>, which stays open. The copy is given up
+    /// after <paramref name="stall"/> with nothing moving, however long it takes in all.
+    /// </summary>
+    public static async Task CopyAsync(
+        Stream data, Action<Stream> copy, IProgress<long>? moved, TimeSpan stall, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        var watched = new Watched(data, moved, ct);
+        var work = Task.Run(() => copy(watched), CancellationToken.None);
+        while (!work.IsCompleted)
+        {
+            var left = stall - watched.Idle;
+            if (left <= TimeSpan.Zero)
+            {
+                watched.Stop();
+                Abandon(work);
+                ct.ThrowIfCancellationRequested();
+                throw Failed("the copy stopped moving.");
+            }
+
+            // Cancelling is not waited for here: the library is told when it next moves a piece, and takes a
+            // while to stop, during which it still holds the stream.
+            await work.WaitAsync(left).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+        }
+
+        // What the stream threw says what happened, better than what the library made of it.
+        if (watched.Problem is { } problem) ExceptionDispatchInfo.Throw(problem);
+        if (work.IsCompletedSuccessfully) return;
+
+        ct.ThrowIfCancellationRequested();
+        throw Translated(work.Exception!.InnerException!);
+    }
+
+    private static AnbernicException Translated(Exception e)
+    {
+        while (e is AggregateException { InnerException: { } inner }) e = inner;
+
+        return e as AnbernicException ?? new AnbernicException(
+            e is FileNotFoundException or DirectoryNotFoundException ? ErrorKind.NotFound : ErrorKind.Unavailable,
+            $"The USB cable: {e.Message}", e);
+    }
+
+    private static AnbernicException Failed(string why) => new(ErrorKind.Unavailable, $"The USB cable: {why}");
+
+    // It goes on where nobody waits for it. What it throws then is nobody's business.
+    private static void Abandon(Task work) =>
+        _ = work.ContinueWith(done => _ = done.Exception, TaskContinuationOptions.OnlyOnFaulted);
+
+    /// <summary>The stream the library is given: it counts what moves, and throws once the copy is to stop.</summary>
+    private sealed class Watched(Stream inner, IProgress<long>? moved, CancellationToken ct) : Stream
+    {
+        private long _count;
+        private long _last = Stopwatch.GetTimestamp();
+        private volatile bool _stopped;
+
+        /// <summary>How long nothing has moved.</summary>
+        public TimeSpan Idle => Stopwatch.GetElapsedTime(Interlocked.Read(ref _last));
+
+        /// <summary>The first thing this stream threw.</summary>
+        public Exception? Problem { get; private set; }
+
+        public void Stop() => _stopped = true;
+
+        public override bool CanRead => inner.CanRead;
+        public override bool CanSeek => inner.CanSeek;
+        public override bool CanWrite => inner.CanWrite;
+        public override long Length => inner.Length;
+
+        public override long Position
+        {
+            get => inner.Position;
+            set => inner.Position = value;
+        }
+
+        public override long Seek(long offset, SeekOrigin origin) => inner.Seek(offset, origin);
+        public override void SetLength(long value) => inner.SetLength(value);
+        public override void Flush() => inner.Flush();
+
+        public override int Read(byte[] buffer, int offset, int count) => Read(buffer.AsSpan(offset, count));
+
+        public override int Read(Span<byte> buffer)
+        {
+            try
+            {
+                Check();
+                var read = inner.Read(buffer);
+                Moved(read);
+                return read;
+            }
+            catch (Exception e)
+            {
+                Problem ??= e;
+                throw;
+            }
+        }
+
+        public override void Write(byte[] buffer, int offset, int count) => Write(buffer.AsSpan(offset, count));
+
+        public override void Write(ReadOnlySpan<byte> buffer)
+        {
+            try
+            {
+                Check();
+                inner.Write(buffer);
+                Moved(buffer.Length);
+            }
+            catch (Exception e)
+            {
+                Problem ??= e;
+                throw;
+            }
+        }
+
+        private void Check()
+        {
+            ct.ThrowIfCancellationRequested();
+            if (_stopped) throw new OperationCanceledException("The copy was given up.");
+        }
+
+        private void Moved(int bytes)
+        {
+            Interlocked.Exchange(ref _last, Stopwatch.GetTimestamp());
+            if (bytes == 0) return;
+
+            _count += bytes;
+            moved?.Report(_count);
+        }
+    }
+}

@@ -14,8 +14,12 @@ public class HostTests : IAsyncLifetime
         {
             Command = "dotnet",
             Arguments = [Path.Combine(AppContext.BaseDirectory, "AnbernicMcp.dll")],
-            // Nothing listens on port 1: every call to the handheld fails the same way.
-            EnvironmentVariables = new Dictionary<string, string?> { ["ANBERNIC_URL"] = "http://127.0.0.1:1" },
+            // Nothing listens on port 1: every call to the handheld fails the same way. The cable is off, so that
+            // a handheld plugged into the PC the tests run on is left alone.
+            EnvironmentVariables = new Dictionary<string, string?>
+            {
+                ["ANBERNIC_URL"] = "http://127.0.0.1:1", ["ANBERNIC_USB"] = "off",
+            },
         }), cancellationToken: Ct);
 
     public async ValueTask DisposeAsync() => await _client.DisposeAsync();
@@ -48,6 +52,28 @@ public class HostTests : IAsyncLifetime
         Assert.Equal(
             Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "AnbernicBackups"),
             settings.BackupDir);
+    }
+
+    [Theory]
+    [InlineData(null, true)]
+    [InlineData("off", false)]
+    [InlineData("OFF", false)]
+    [InlineData("on", true)]
+    public void The_cable_can_be_turned_off(string? given, bool expected) =>
+        Assert.Equal(expected, Settings.FromEnvironment(name => name == "ANBERNIC_USB" ? given : null).UseUsb);
+
+    // So that Claude does not ask for the code, or for Wi-Fi, before something needs it.
+    [Theory]
+    [InlineData("unlock", "Not needed while the handheld is on the USB cable: call apply_change first, and ask " +
+                          "for the code only when it says the handheld is locked.")]
+    [InlineData("list_files", "system, boot and usb need Wi-Fi")]
+    [InlineData("read_file", "system, boot and usb need Wi-Fi")]
+    [InlineData("device_status", "what is running need Wi-Fi")]
+    public async Task Tools_say_when_the_cable_is_enough(string name, string said)
+    {
+        var tool = (await _client.ListToolsAsync(cancellationToken: Ct)).Single(t => t.Name == name);
+
+        Assert.Contains(said, tool.Description);
     }
 
     [Theory]
@@ -116,7 +142,10 @@ public class HostTests : IAsyncLifetime
                 {
                     Command = "dotnet",
                     Arguments = [Path.Combine(AppContext.BaseDirectory, "AnbernicMcp.dll")],
-                    EnvironmentVariables = new Dictionary<string, string?> { ["ANBERNIC_BACKUP_DIR"] = backups },
+                    EnvironmentVariables = new Dictionary<string, string?>
+                    {
+                        ["ANBERNIC_BACKUP_DIR"] = backups, ["ANBERNIC_USB"] = "off",
+                    },
                 }), cancellationToken: Ct);
 
             var result = await client.CallToolAsync("list_backups", cancellationToken: Ct);

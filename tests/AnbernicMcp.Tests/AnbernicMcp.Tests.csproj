@@ -2,6 +2,10 @@
   <PropertyGroup>
     <OutputType>Exe</OutputType>
   </PropertyGroup>
+  <!-- As the server, which it references, is built for Windows there. -->
+  <PropertyGroup Condition="$([MSBuild]::IsOSPlatform('Windows'))">
+    <TargetFramework>net10.0-windows7.0</TargetFramework>
+  </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="xunit.v3" />
     <Using Include="Xunit" />

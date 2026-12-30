@@ -12,13 +12,17 @@ internal sealed class DeviceTools(DashboardClient client, DeviceOverviews overvi
 {
     [McpServerTool(Name = "device_status", ReadOnly = true)]
     [Description("The handheld's battery, storage, temperature, memory, versions, what is running now, " +
-                 "and where saves and BIOS files live. Use it first, and whenever something fails.")]
+                 "and where saves and BIOS files live. Use it first, and whenever something fails. With the " +
+                 "handheld on the USB cable it answers without Wi-Fi, but battery, temperature, memory, versions " +
+                 "and what is running need Wi-Fi.")]
     public Task<string> DeviceStatus(CancellationToken cancellationToken) => ToolRunner.RunAsync(async () =>
         ToolRunner.ToJson(await overviews.ReadAsync(cancellationToken)));
 
     [McpServerTool(Name = "unlock", Destructive = false)]
     [Description("Unlocks changes with the six digits shown under Web Dashboard Code on the handheld. " +
-                 "Ask the person for them; never guess. They change every 30 seconds.")]
+                 "Ask the person for them; never guess. They change every 30 seconds. Not needed while the " +
+                 "handheld is on the USB cable: call apply_change first, and ask for the code only when it says " +
+                 "the handheld is locked.")]
     public Task<string> Unlock(
         [Description("The six digits shown on the handheld now.")] string code,
         CancellationToken cancellationToken) => ToolRunner.RunAsync(async () =>

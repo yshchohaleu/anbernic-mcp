@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0-windows7.0</TargetFramework>
+    <!-- So that the solution still builds on Linux, where nothing references this. -->
+    <EnableWindowsTargeting>true</EnableWindowsTargeting>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="MediaDevices" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="../AnbernicMcp.Core/AnbernicMcp.Core.csproj" />
+  </ItemGroup>
+</Project>

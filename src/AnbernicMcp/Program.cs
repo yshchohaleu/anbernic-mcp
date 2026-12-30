@@ -1,5 +1,8 @@
 using AnbernicMcp;
 using AnbernicMcp.Tools;
+#if WINDOWS
+using AnbernicMcp.Usb;
+#endif
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
@@ -11,7 +14,12 @@ builder.Logging.ClearProviders();
 builder.Logging.AddConsole(options => options.LogToStandardErrorThreshold = LogLevel.Trace);
 builder.Logging.SetMinimumLevel(LogLevel.Warning);
 
-builder.Services.AddAnbernic(Settings.FromEnvironment(Environment.GetEnvironmentVariable));
+var settings = Settings.FromEnvironment(Environment.GetEnvironmentVariable);
+#if WINDOWS
+// Before AddAnbernic, which otherwise settles that there is no USB here.
+if (settings.UseUsb) builder.Services.AddSingleton<IUsbHandheld, MtpHandheld>();
+#endif
+builder.Services.AddAnbernic(settings);
 builder.Services
     .AddMcpServer()
     .WithStdioServerTransport()

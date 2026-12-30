@@ -1,0 +1,186 @@
+using AnbernicMcp.Device;
+using MediaDevices;
+
+namespace AnbernicMcp.Usb;
+
+/// <summary>The handheld on a USB cable, as Windows shows it when its USB function is MTP.</summary>
+public sealed class MtpHandheld : IUsbHandheld
+{
+    private const string DeviceId = "VID_1D6B&PID_0100";
+    private const string Maker = "MustardOS";
+
+    // How long a call may take, and how long a copy may stand still.
+    private static readonly TimeSpan Allowance = TimeSpan.FromMinutes(5);
+    private static readonly TimeSpan Closing = TimeSpan.FromSeconds(10);
+
+    // Planning and applying hold the cable twice at once, and closing one hold must not cut the other.
+    private readonly SharedConnection<MediaDevice> _connection = new(CloseAsync);
+
+    public async Task<IUsbCards?> OpenAsync(CancellationToken ct) =>
+        await _connection.TakeAsync(() => UsbCalls.RunAsync(Find, Allowance, ct), ct) is { } held
+            ? new Cards(held)
+            : null;
+
+    private static MediaDevice? Find()
+    {
+        foreach (var device in MediaDeviceManager.Instance.GetDevices() ?? [])
+        {
+            if (device.DeviceId.Contains(DeviceId, StringComparison.OrdinalIgnoreCase))
+            {
+                device.Connect();
+                if (Maker.Equals(device.Manufacturer, StringComparison.OrdinalIgnoreCase)) return device;
+
+                device.Disconnect();
+            }
+
+            device.Dispose();
+        }
+
+        return null;
+    }
+
+    private static async Task CloseAsync(MediaDevice device)
+    {
+        try
+        {
+            await UsbCalls.RunAsync(() =>
+            {
+                device.Disconnect();
+                device.Dispose();
+                return true;
+            }, Closing, CancellationToken.None);
+        }
+        catch (AnbernicException)
+        {
+            // Unplugged already, or still busy with a call that was given up: there is nothing more to do.
+        }
+    }
+
+    /// <summary>One hold on the connection. The library's calls block, so each runs on the thread pool.</summary>
+    private sealed class Cards(SharedConnection<MediaDevice>.Held held) : IUsbCards
+    {
+        private readonly MediaDevice _device = held.Value;
+
+        public string Manufacturer => _device.Manufacturer ?? "";
+
+        public string Model => _device.Model ?? "";
+
+        public long? Capacity(string card) => Now(() => Drive(card)?.TotalSize);
+
+        public long? FreeBytes(string card) => Now(() => Drive(card)?.AvailableFreeSpace);
+
+        public Task<IReadOnlyList<UsbEntry>?> ListAsync(DevicePath folder, CancellationToken ct) =>
+            UsbCalls.RunAsync<IReadOnlyList<UsbEntry>?>(() =>
+            {
+                var path = On(folder);
+                return _device.DirectoryExists(path)
+                    ? [.. _device.GetDirectoryInfo(path).EnumerateFileSystemInfos().Select(Entry)]
+                    : null;
+            }, Allowance, ct);
+
+        public Task DownloadAsync(
+            DevicePath file, Stream destination, IProgress<long>? received, CancellationToken ct) =>
+            UsbCalls.CopyAsync(destination, to => _device.DownloadFile(On(file), to), received, Allowance, ct);
+
+        public Task CreateFolderAsync(DevicePath folder, CancellationToken ct) => Run(() =>
+        {
+            EnsureFree(folder);
+            _device.CreateDirectory(On(folder));
+        }, ct);
+
+        public Task SendAsync(
+            DevicePath file, Stream content, long length, IProgress<long>? sent, CancellationToken ct) =>
+            UsbCalls.CopyAsync(content, from =>
+            {
+                EnsureFree(file);
+                _device.UploadFile(from, On(file));
+            }, sent, Allowance, ct);
+
+        public Task RenameAsync(DevicePath item, string newName, CancellationToken ct) => Run(() =>
+        {
+            // A name that differs only in letter case is the item's own.
+            if (!newName.Equals(item.Name, StringComparison.OrdinalIgnoreCase))
+                EnsureFree(item.Parent!.Combine(newName));
+            _device.Rename(On(item), newName);
+        }, ct);
+
+        public Task DeleteFileAsync(DevicePath file, CancellationToken ct) => Run(() =>
+        {
+            var path = On(file);
+            if (_device.FileExists(path)) _device.DeleteFile(path);
+            else if (_device.DirectoryExists(path)) throw Refused($"{file} is a folder.");
+            // Not there is fine. A card that is not there says nothing about the file.
+            else if (!_device.DirectoryExists(On(DevicePath.Of(file.Root))))
+                throw Refused($"the card {file.Root} is not there.");
+        }, ct);
+
+        public Task DeleteEmptyFolderAsync(DevicePath folder, CancellationToken ct) => Run(() =>
+        {
+            var path = On(folder);
+            if (!_device.DirectoryExists(path)) return;
+            if (_device.GetDirectoryInfo(path).EnumerateFileSystemInfos().Any())
+                throw Refused($"{folder} is not empty.");
+
+            _device.DeleteDirectory(path, false);
+        }, ct);
+
+        public Task DeleteStagingAsync(DevicePath folder, CancellationToken ct) => Run(() =>
+        {
+            // The one folder that goes with what is in it: the server's own.
+            if (folder.Relative != "MUOS/anbernic-staging") throw Refused($"{folder} is not the server's own.");
+
+            var path = On(folder);
+            if (_device.DirectoryExists(path)) _device.DeleteDirectory(path, true);
+        }, ct);
+
+        public ValueTask DisposeAsync() => held.DisposeAsync();
+
+        private static Task Run(Action call, CancellationToken ct) => UsbCalls.RunAsync(() =>
+        {
+            call();
+            return true;
+        }, Allowance, ct);
+
+        private static T Now<T>(Func<T> call) =>
+            UsbCalls.RunAsync(call, Allowance, CancellationToken.None).GetAwaiter().GetResult();
+
+        // A card with nothing in it may still be offered, with no size.
+        private MediaDriveInfo? Drive(string card)
+        {
+            var name = On(DevicePath.Of(card));
+            return _device.GetDrives()?.FirstOrDefault(drive =>
+                name.Equals(drive.Name?.TrimEnd('\\'), StringComparison.OrdinalIgnoreCase) && drive.TotalSize > 0);
+        }
+
+        // Never send over, or rename onto, a name that exists: the handheld would keep two under it.
+        private void EnsureFree(DevicePath item)
+        {
+            var path = On(item);
+            if (_device.FileExists(path) || _device.DirectoryExists(path)) throw Refused($"{item} is already there.");
+        }
+
+        private static string On(DevicePath path)
+        {
+            var card = path.Root switch
+            {
+                "mmc" => @"\SD1",
+                "sdcard" => @"\SD2",
+                _ => throw Refused($"it does not reach {path.Root}."),
+            };
+            return path.Relative.Length == 0 ? card : $@"{card}\{path.Relative.Replace('/', '\\')}";
+        }
+
+        private static UsbEntry Entry(MediaFileSystemInfo item)
+        {
+            var folder = item.Attributes.HasFlag(MediaFileAttributes.Directory);
+            return new UsbEntry(item.Name, folder, folder ? 0 : (long)item.Length, Utc(item.LastWriteTime));
+        }
+
+        // USB gives the time on the handheld's clock and no zone. The handheld and the PC are taken to share one.
+        private static DateTimeOffset Utc(DateTime? time) => time is { Year: > 1970 } known
+            ? new DateTimeOffset(DateTime.SpecifyKind(known, DateTimeKind.Local)).ToUniversalTime()
+            : DateTimeOffset.UnixEpoch;
+
+        private static AnbernicException Refused(string why) => new(ErrorKind.Unavailable, $"The USB cable: {why}");
+    }
+}
