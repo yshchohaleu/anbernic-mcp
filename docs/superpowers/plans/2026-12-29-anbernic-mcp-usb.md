@@ -475,7 +475,7 @@ Words:
 - `list_files`, `read_file`, `device_status`, added: what needs Wi-Fi (`system`, `boot`, `usb`; battery and what is running).
 - README: optional USB Function MTP under "On the handheld"; under "Using it": neither Wi-Fi nor the code is needed with the cable in, what is not checked without Wi-Fi (a running game above all), do not unplug during a copy, keep Idle Sleep off during a large one (untested); `ANBERNIC_USB` in Settings; Linux always uses Wi-Fi.
 
-- [ ] **Step 1: Write the failing test** in `HostTests`:
+- [x] **Step 1: Write the failing test** in `HostTests`:
 
 ```csharp
 [Theory]
@@ -484,11 +484,11 @@ public void The_cable_can_be_turned_off(string? given, bool expected) =>
     Assert.Equal(expected, Settings.FromEnvironment(name => name == "ANBERNIC_USB" ? given : null).UseUsb);
 ```
 
-- [ ] **Step 2: Run** `dotnet test --project tests/AnbernicMcp.Tests --filter-class "*HostTests"`. Expected: build fails, no `UseUsb`.
-- [ ] **Step 3: Implement** the project, wiring and words.
-- [ ] **Step 4: Run `dotnet test`, then `dotnet publish src/AnbernicMcp -c Release -o publish`.** Expected: all pass; `publish\AnbernicMcp.exe` exists.
-- [ ] **Step 5: Run the full tests on Linux.** In `mcr.microsoft.com/dotnet/sdk:10.0`, on a copy of the tree, as uid 1000 group 0, with the Docker socket mounted, `TESTCONTAINERS_HOST_OVERRIDE=host.docker.internal`, and in the copy only `DashboardFixture.BaseUrl` pointed at the container's `IpAddress`, port 80. Expected: all pass. A `No answer from the handheld` after 15 s is the Docker route, not the code.
-- [ ] **Step 6: Commit** — `git commit -m "Add the Windows USB way and say so"`, by path.
+- [x] **Step 2: Run** `dotnet test --project tests/AnbernicMcp.Tests --filter-class "*HostTests"`. Expected: build fails, no `UseUsb`.
+- [x] **Step 3: Implement** the project, wiring and words.
+- [x] **Step 4: Run `dotnet test`, then `dotnet publish src/AnbernicMcp -c Release -o publish`.** Expected: all pass; `publish\AnbernicMcp.exe` exists.
+- [x] **Step 5: Run the full tests on Linux.** In `mcr.microsoft.com/dotnet/sdk:10.0`, on a copy of the tree, as uid 1000 group 0, with the Docker socket mounted, `TESTCONTAINERS_HOST_OVERRIDE=host.docker.internal`, and in the copy only `DashboardFixture.BaseUrl` pointed at the container's `IpAddress`, port 80. Expected: all pass. A `No answer from the handheld` after 15 s is the Docker route, not the code.
+- [x] **Step 6: Commit** — `git commit -m "Add the Windows USB way and say so"`, by path.
 
 ---
 
