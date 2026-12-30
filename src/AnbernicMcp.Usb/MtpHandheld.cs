@@ -16,10 +16,11 @@ public sealed class MtpHandheld : IUsbHandheld
     // Planning and applying hold the cable twice at once, and closing one hold must not cut the other.
     private readonly SharedConnection<MediaDevice> _connection = new(CloseAsync);
 
-    public async Task<IUsbCards?> OpenAsync(CancellationToken ct) =>
-        await _connection.TakeAsync(() => UsbCalls.RunAsync(Find, Allowance, ct), ct) is { } held
-            ? new Cards(held)
-            : null;
+    public async Task<IUsbCards?> OpenAsync(CancellationToken ct)
+    {
+        Task<MediaDevice?> Open() => UsbCalls.RunAsync("opening the connection", Find, Allowance, ct);
+        return await _connection.TakeAsync(Open, ct) is { } held ? new Cards(held) : null;
+    }
 
     private static MediaDevice? Find()
     {
@@ -43,7 +44,7 @@ public sealed class MtpHandheld : IUsbHandheld
     {
         try
         {
-            await UsbCalls.RunAsync(() =>
+            await UsbCalls.RunAsync("closing the connection", () =>
             {
                 device.Disconnect();
                 device.Dispose();
@@ -65,12 +66,13 @@ public sealed class MtpHandheld : IUsbHandheld
 
         public string Model => _device.Model ?? "";
 
-        public long? Capacity(string card) => Now(() => Drive(card)?.TotalSize);
+        public long? Capacity(string card) => Now($"asking for the size of {card}", () => Drive(card)?.TotalSize);
 
-        public long? FreeBytes(string card) => Now(() => Drive(card)?.AvailableFreeSpace);
+        public long? FreeBytes(string card) =>
+            Now($"asking for the free space on {card}", () => Drive(card)?.AvailableFreeSpace);
 
         public Task<IReadOnlyList<UsbEntry>?> ListAsync(DevicePath folder, CancellationToken ct) =>
-            UsbCalls.RunAsync<IReadOnlyList<UsbEntry>?>(() =>
+            UsbCalls.RunAsync<IReadOnlyList<UsbEntry>?>($"listing {folder}", () =>
             {
                 var path = On(folder);
                 return _device.DirectoryExists(path)
@@ -80,31 +82,37 @@ public sealed class MtpHandheld : IUsbHandheld
 
         public Task DownloadAsync(
             DevicePath file, Stream destination, IProgress<long>? received, CancellationToken ct) =>
-            UsbCalls.CopyAsync(destination, to => _device.DownloadFile(On(file), to), received, Allowance, ct);
+            UsbCalls.CopyAsync(
+                $"receiving {file}", destination, to => _device.DownloadFile(On(file), to), received, Allowance, ct);
 
-        public Task CreateFolderAsync(DevicePath folder, CancellationToken ct) => Run(() =>
-        {
-            EnsureFree(folder);
-            _device.CreateDirectory(On(folder));
-        }, ct);
+        public Task CreateFolderAsync(DevicePath folder, CancellationToken ct) =>
+            Run($"creating the folder {folder}", () =>
+            {
+                EnsureFree(folder);
+                _device.CreateDirectory(On(folder));
+            }, ct);
 
         public Task SendAsync(
             DevicePath file, Stream content, long length, IProgress<long>? sent, CancellationToken ct) =>
-            UsbCalls.CopyAsync(content, from =>
+            UsbCalls.CopyAsync($"sending {file}", content, from =>
             {
                 EnsureFree(file);
                 _device.UploadFile(from, On(file));
             }, sent, Allowance, ct);
 
-        public Task RenameAsync(DevicePath item, string newName, CancellationToken ct) => Run(() =>
+        public async Task RenameAsync(DevicePath item, string newName, CancellationToken ct)
         {
             // A name that differs only in letter case is the item's own.
             if (!newName.Equals(item.Name, StringComparison.OrdinalIgnoreCase))
-                EnsureFree(item.Parent!.Combine(newName));
-            _device.Rename(On(item), newName);
-        }, ct);
+            {
+                var target = item.Parent!.Combine(newName);
+                await Run($"looking whether {target} is there", () => EnsureFree(target), ct);
+            }
 
-        public Task DeleteFileAsync(DevicePath file, CancellationToken ct) => Run(() =>
+            await Run($"renaming {item} to {newName}", () => _device.Rename(On(item), newName), ct);
+        }
+
+        public Task DeleteFileAsync(DevicePath file, CancellationToken ct) => Run($"deleting {file}", () =>
         {
             var path = On(file);
             if (_device.FileExists(path)) _device.DeleteFile(path);
@@ -114,35 +122,37 @@ public sealed class MtpHandheld : IUsbHandheld
                 throw Refused($"the card {file.Root} is not there.");
         }, ct);
 
-        public Task DeleteEmptyFolderAsync(DevicePath folder, CancellationToken ct) => Run(() =>
-        {
-            var path = On(folder);
-            if (!_device.DirectoryExists(path)) return;
-            if (_device.GetDirectoryInfo(path).EnumerateFileSystemInfos().Any())
-                throw Refused($"{folder} is not empty.");
+        public Task DeleteEmptyFolderAsync(DevicePath folder, CancellationToken ct) =>
+            Run($"deleting the folder {folder}", () =>
+            {
+                var path = On(folder);
+                if (!_device.DirectoryExists(path)) return;
+                if (_device.GetDirectoryInfo(path).EnumerateFileSystemInfos().Any())
+                    throw Refused($"{folder} is not empty.");
 
-            _device.DeleteDirectory(path, false);
-        }, ct);
+                _device.DeleteDirectory(path, false);
+            }, ct);
 
-        public Task DeleteStagingAsync(DevicePath folder, CancellationToken ct) => Run(() =>
-        {
-            // The one folder that goes with what is in it: the server's own.
-            if (folder.Relative != "MUOS/anbernic-staging") throw Refused($"{folder} is not the server's own.");
+        public Task DeleteStagingAsync(DevicePath folder, CancellationToken ct) =>
+            Run($"deleting the folder {folder}", () =>
+            {
+                // The one folder that goes with what is in it: the server's own.
+                if (folder.Relative != "MUOS/anbernic-staging") throw Refused($"{folder} is not the server's own.");
 
-            var path = On(folder);
-            if (_device.DirectoryExists(path)) _device.DeleteDirectory(path, true);
-        }, ct);
+                var path = On(folder);
+                if (_device.DirectoryExists(path)) _device.DeleteDirectory(path, true);
+            }, ct);
 
         public ValueTask DisposeAsync() => held.DisposeAsync();
 
-        private static Task Run(Action call, CancellationToken ct) => UsbCalls.RunAsync(() =>
+        private static Task Run(string what, Action call, CancellationToken ct) => UsbCalls.RunAsync(what, () =>
         {
             call();
             return true;
         }, Allowance, ct);
 
-        private static T Now<T>(Func<T> call) =>
-            UsbCalls.RunAsync(call, Allowance, CancellationToken.None).GetAwaiter().GetResult();
+        private static T Now<T>(string what, Func<T> call) =>
+            UsbCalls.RunAsync(what, call, Allowance, CancellationToken.None).GetAwaiter().GetResult();
 
         // A card with nothing in it may still be offered, with no size.
         private MediaDriveInfo? Drive(string card)

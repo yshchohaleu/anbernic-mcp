@@ -10,6 +10,9 @@ public class UsbCallTests
 {
     private static readonly TimeSpan Plenty = TimeSpan.FromSeconds(30);
 
+    // What a call is for, as the message about giving it up says it.
+    private const string What = "renaming mmc/a.part to b";
+
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
     private sealed class Reports(Action<long> report) : IProgress<long>
@@ -55,7 +58,7 @@ public class UsbCallTests
         var moved = new List<long>();
         (long Length, bool CanSeek) seen = default;
 
-        await UsbCalls.CopyAsync(source, from =>
+        await UsbCalls.CopyAsync(What, source, from =>
         {
             seen = (from.Length, from.CanSeek);
             Sends(to)(from);
@@ -73,7 +76,7 @@ public class UsbCallTests
         using var cancel = CancellationTokenSource.CreateLinkedTokenSource(Ct);
         var to = new MemoryStream();
 
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => UsbCalls.CopyAsync(
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => UsbCalls.CopyAsync(What,
             new MemoryStream(new byte[100]), Sends(to), new Reports(_ => cancel.Cancel()), Plenty, cancel.Token));
 
         Assert.Equal(4, to.Length);
@@ -86,7 +89,7 @@ public class UsbCallTests
     {
         var full = new IOException("There is not enough space on the disk.");
 
-        var error = await Assert.ThrowsAsync<IOException>(() => UsbCalls.CopyAsync(new Broken(full), stream =>
+        var error = await Assert.ThrowsAsync<IOException>(() => UsbCalls.CopyAsync(What, new Broken(full), stream =>
         {
             try
             {
@@ -105,7 +108,7 @@ public class UsbCallTests
     [Fact]
     public async Task What_the_library_throws_is_a_USB_error()
     {
-        var error = await Assert.ThrowsAsync<AnbernicException>(() => UsbCalls.CopyAsync(
+        var error = await Assert.ThrowsAsync<AnbernicException>(() => UsbCalls.CopyAsync(What,
             new MemoryStream(), _ => throw Wrapped(new InvalidOperationException("The device is gone.")), null,
             Plenty, Ct));
 
@@ -115,7 +118,7 @@ public class UsbCallTests
     [Fact]
     public async Task A_missing_file_is_not_found()
     {
-        var error = await Assert.ThrowsAsync<AnbernicException>(() => UsbCalls.RunAsync<int>(
+        var error = await Assert.ThrowsAsync<AnbernicException>(() => UsbCalls.RunAsync<int>(What,
             () => throw new FileNotFoundException("File x not found."), Plenty, Ct));
 
         Assert.Equal((ErrorKind.NotFound, "The USB cable: File x not found."), (error.Kind, error.Message));
@@ -126,9 +129,9 @@ public class UsbCallTests
     {
         var own = new AnbernicException(ErrorKind.Refused, "That is a folder.");
 
-        Assert.Equal(7, await UsbCalls.RunAsync(() => 7, Plenty, Ct));
+        Assert.Equal(7, await UsbCalls.RunAsync(What, () => 7, Plenty, Ct));
         Assert.Same(own, await Assert.ThrowsAsync<AnbernicException>(
-            () => UsbCalls.RunAsync<int>(() => throw own, Plenty, Ct)));
+            () => UsbCalls.RunAsync<int>(What, () => throw own, Plenty, Ct)));
     }
 
     [Theory]
@@ -140,7 +143,7 @@ public class UsbCallTests
         using var cancel = CancellationTokenSource.CreateLinkedTokenSource(Ct);
         if (cancelled) cancel.CancelAfter(TimeSpan.FromMilliseconds(200));
 
-        var error = await Record.ExceptionAsync(() => UsbCalls.RunAsync(() =>
+        var error = await Record.ExceptionAsync(() => UsbCalls.RunAsync(What, () =>
         {
             release.Wait(Plenty);
             return 0;
@@ -148,7 +151,7 @@ public class UsbCallTests
         release.Set();
 
         if (cancelled) Assert.IsAssignableFrom<OperationCanceledException>(error);
-        else Assert.Equal("The USB cable: the handheld did not answer in time.",
+        else Assert.Equal($"The USB cable: the handheld did not answer in time while {What}.",
             Assert.IsType<AnbernicException>(error).Message);
     }
 
@@ -157,7 +160,7 @@ public class UsbCallTests
     {
         var after = new TaskCompletionSource<Exception?>();
 
-        var error = await Assert.ThrowsAsync<AnbernicException>(() => UsbCalls.CopyAsync(
+        var error = await Assert.ThrowsAsync<AnbernicException>(() => UsbCalls.CopyAsync(What,
             new MemoryStream(new byte[8]), from =>
             {
                 _ = from.Read(new byte[4]);
@@ -173,7 +176,7 @@ public class UsbCallTests
                 }
             }, null, TimeSpan.FromMilliseconds(200), Ct));
 
-        Assert.Equal("The USB cable: the copy stopped moving.", error.Message);
+        Assert.Equal($"The USB cable: the copy stopped moving while {What}.", error.Message);
         // The library is stopped too, when it next asks for more.
         Assert.IsAssignableFrom<OperationCanceledException>(await after.Task);
     }
@@ -183,7 +186,7 @@ public class UsbCallTests
     {
         var to = new MemoryStream();
 
-        await UsbCalls.CopyAsync(new MemoryStream(new byte[10]), Sends(to, piece: 1, pause: 100), null,
+        await UsbCalls.CopyAsync(What, new MemoryStream(new byte[10]), Sends(to, piece: 1, pause: 100), null,
             TimeSpan.FromMilliseconds(500), Ct);
 
         Assert.Equal(10, to.Length);

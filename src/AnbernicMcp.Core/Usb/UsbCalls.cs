@@ -5,11 +5,12 @@ namespace AnbernicMcp.Usb;
 
 /// <summary>
 /// Runs the calls of a USB library, which block, copy on a thread of their own and wrap what goes wrong. Every
-/// failure comes out as an AnbernicException, and giving up as an OperationCanceledException.
+/// failure comes out as an AnbernicException, and giving up as an OperationCanceledException. Each call says what it
+/// is doing, so that one given up is named.
 /// </summary>
 public static class UsbCalls
 {
-    public static async Task<T> RunAsync<T>(Func<T> call, TimeSpan allowance, CancellationToken ct)
+    public static async Task<T> RunAsync<T>(string what, Func<T> call, TimeSpan allowance, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
         var work = Task.Run(call, CancellationToken.None);
@@ -21,7 +22,7 @@ public static class UsbCalls
         {
             Abandon(work);
             ct.ThrowIfCancellationRequested();
-            throw Failed("the handheld did not answer in time.");
+            throw Failed($"the handheld did not answer in time while {what}.");
         }
         catch (Exception e) when (e is not OperationCanceledException)
         {
@@ -34,7 +35,7 @@ public static class UsbCalls
     /// after <paramref name="stall"/> with nothing moving, however long it takes in all.
     /// </summary>
     public static async Task CopyAsync(
-        Stream data, Action<Stream> copy, IProgress<long>? moved, TimeSpan stall, CancellationToken ct)
+        string what, Stream data, Action<Stream> copy, IProgress<long>? moved, TimeSpan stall, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
         var watched = new Watched(data, moved, ct);
@@ -47,7 +48,7 @@ public static class UsbCalls
                 watched.Stop();
                 Abandon(work);
                 ct.ThrowIfCancellationRequested();
-                throw Failed("the copy stopped moving.");
+                throw Failed($"the copy stopped moving while {what}.");
             }
 
             // Cancelling is not waited for here: the library is told when it next moves a piece, and takes a
