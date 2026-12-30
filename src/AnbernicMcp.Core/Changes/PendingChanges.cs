@@ -58,6 +58,9 @@ public sealed class PendingChanges(TimeProvider time, IChangeRouter router, ICar
         Func<ApplyContext, CancellationToken, Task<string>> apply,
         CancellationToken ct)
     {
+        // A reader on the cable reads what is off the cards through the dashboard, so such a plan is not tied to it.
+        readOverUsb &= footprint.Any(path => path.Root is "mmc" or "sdcard");
+
         // Only to say what to expect: the way is chosen again when the change is applied.
         var route = await router.ChooseAsync(footprint, readOverUsb, ct);
         await route.Writer.DisposeAsync();

@@ -15,6 +15,10 @@ public sealed class UsbReader(Func<CancellationToken, Task<IUsbCards?>> open, IC
     private readonly Dictionary<string, long> _sizes = new(StringComparer.OrdinalIgnoreCase);
     private IUsbCards? _cards;
 
+    /// <summary>A reader over a connection that is already open, which is now the reader's to close.</summary>
+    public UsbReader(IUsbCards cards, ICardReader others)
+        : this(_ => Task.FromResult<IUsbCards?>(cards), others) => _cards = cards;
+
     public bool OverUsb => true;
 
     public async Task<IReadOnlyList<string>> CardsAsync(CancellationToken ct)

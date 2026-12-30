@@ -20,6 +20,23 @@ internal static class Parts
         new(client, layout, Wifi(client), new BackupStore(pc, TimeProvider.System));
 }
 
+/// <summary>Reading over the dashboard only.</summary>
+internal sealed class DashboardReaders(DashboardClient client) : ICardReaders
+{
+    private readonly DashboardReader _reader = new(client);
+
+    public Task<ICardReader> OpenAsync(CancellationToken ct) => Task.FromResult<ICardReader>(_reader);
+
+    public Task<ICardReader> OpenAsync(bool overUsb, CancellationToken ct) => OpenAsync(ct);
+}
+
+/// <summary>Every change over the dashboard.</summary>
+internal sealed class DashboardRoute(DeviceWriter writer) : IChangeRouter
+{
+    public Task<Route> ChooseAsync(IReadOnlyList<DevicePath> footprint, bool readOverUsb, CancellationToken ct) =>
+        Task.FromResult(new Route(writer, OverUsb: false, WhyNotUsb: null));
+}
+
 /// <summary>Reading over the cable, with a dashboard behind it for what is not on the cards.</summary>
 internal sealed class ThroughCable(ContainerUsb usb, DashboardClient others) : ICardReaders
 {

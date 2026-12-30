@@ -7,7 +7,9 @@ using AnbernicMcp.Reading;
 using AnbernicMcp.Removal;
 using AnbernicMcp.Saves;
 using AnbernicMcp.Screen;
+using AnbernicMcp.Usb;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 
 namespace AnbernicMcp;
 
@@ -25,8 +27,10 @@ public static class Registration
         .AddSingleton<DeviceOverviews>()
         .AddSingleton<ScreenCapture>()
         .AddSingleton<FileReader>()
-        .AddSingleton<ICardReaders, DashboardReaders>()
-        .AddSingleton<IChangeRouter, DashboardRoute>()
+        .AddUsb()
+        .AddSingleton<Cable>()
+        .AddSingleton<ICardReaders, CableReaders>()
+        .AddSingleton<IChangeRouter, ChangeRouter>()
         .AddSingleton<PendingChanges>()
         .AddSingleton(services => new BackupStore(settings.BackupDir, services.GetRequiredService<TimeProvider>()))
         .AddSingleton<DeviceWriter>()
@@ -38,4 +42,11 @@ public static class Registration
         .AddSingleton<InstallPlanner>()
         .AddSingleton<SaveBackups>()
         .AddSingleton<RemovalPlanner>();
+
+    // There is no USB unless one was registered before this.
+    private static IServiceCollection AddUsb(this IServiceCollection services)
+    {
+        services.TryAddSingleton<IUsbHandheld, NoUsb>();
+        return services;
+    }
 }

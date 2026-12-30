@@ -11,10 +11,3 @@ public interface IChangeRouter
     /// <param name="readOverUsb">Whether the change was planned from what the cable showed.</param>
     Task<Route> ChooseAsync(IReadOnlyList<DevicePath> footprint, bool readOverUsb, CancellationToken ct);
 }
-
-/// <summary>Every change over the dashboard.</summary>
-public sealed class DashboardRoute(DeviceWriter writer) : IChangeRouter
-{
-    public Task<Route> ChooseAsync(IReadOnlyList<DevicePath> footprint, bool readOverUsb, CancellationToken ct) =>
-        Task.FromResult(new Route(writer, OverUsb: false, WhyNotUsb: null));
-}

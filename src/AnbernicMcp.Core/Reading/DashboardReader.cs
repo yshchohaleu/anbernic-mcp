@@ -29,13 +29,3 @@ public sealed class DashboardReader(DashboardClient client) : ICardReader
     // The client is shared and outlives any one call.
     public ValueTask DisposeAsync() => ValueTask.CompletedTask;
 }
-
-public sealed class DashboardReaders(DashboardClient client) : ICardReaders
-{
-    private readonly DashboardReader _reader = new(client);
-
-    public Task<ICardReader> OpenAsync(CancellationToken ct) => Task.FromResult<ICardReader>(_reader);
-
-    // There is only the one way to read here.
-    public Task<ICardReader> OpenAsync(bool overUsb, CancellationToken ct) => OpenAsync(ct);
-}
