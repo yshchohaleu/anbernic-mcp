@@ -79,6 +79,7 @@ public sealed class RemovalPlanner(
     {
         var (writer, reader, progress) = (context.Writer, context.Reader, context.Progress);
         string? copies = null;
+        long copied = 0;
         if (keepCopy)
         {
             var complete = false;
@@ -87,6 +88,7 @@ public sealed class RemovalPlanner(
                 copies = backups.NewRemovedFolder();
                 await StayingReadyAsync(writer, () => CopyAsync(reader, selected.Files, copies, progress, ct), ct);
                 complete = true;
+                copied = selected.Files.Where(file => !file.IsLink).Sum(file => file.Bytes);
 
                 // Copying can take minutes: the card, the game or the session may not be what they were.
                 await unchanged(context, ct);
@@ -124,37 +126,40 @@ public sealed class RemovalPlanner(
         var pending = files.Select(file => file.Path).Concat(deepest).ToList();
         var changed = new List<DevicePath>();
         var kept = new List<DevicePath>();
-        var done = 0;
+        var gone = new List<DevicePath>();
+
+        // The copy counted bytes; from here each file counts one more.
+        var meter = new DeviceWriter.Meter(progress, copied + files.Count);
+        var asked = 0;
+        var cable = context.OverUsb ? " over USB, do not unplug" : "";
+        void Deleted(DevicePath file)
+        {
+            asked++;
+            meter.Report(copied + asked, $"Removing {file.Name}{cable} ({asked} of {files.Count})");
+        }
+
         try
         {
-            DevicePath? listed = null;
-            Listing? there = null;
-            foreach (var file in files)
+            foreach (var together in ByFolder(files))
             {
                 // Deleting takes a while too, so each folder is looked at again just before its files go.
-                if (file.Path.Parent != listed)
-                {
-                    listed = file.Path.Parent!;
-                    there = await reader.BrowseAsync(listed, CancellationToken.None);
-                }
+                var there = await reader.BrowseAsync(together[0].Path.Parent!, CancellationToken.None);
+                var same = new List<DevicePath>();
+                foreach (var file in together)
+                    (HasChanged(file, there) ? changed : same).Add(file.Path);
 
-                if (HasChanged(file, there)) changed.Add(file.Path);
-                else await writer.RemoveFileAsync(file.Path, CancellationToken.None);
-                done++;
+                await writer.RemoveFilesAsync(same, Deleted, gone, CancellationToken.None);
             }
 
             foreach (var folder in deepest)
-            {
-                if (!await writer.RemoveEmptyFolderAsync(folder, CancellationToken.None)) kept.Add(folder);
-                done++;
-            }
+                (await writer.RemoveEmptyFolderAsync(folder, CancellationToken.None) ? gone : kept).Add(folder);
         }
         catch (AnbernicException e)
         {
             throw new AnbernicException(e.Kind,
                 $"The removal stopped part way through. {e.Message} " +
-                $"Removed: {Names(pending.Take(done).Except(changed).Except(kept).ToList())}. " +
-                $"Not removed: {Names([.. changed, .. kept, .. pending.Skip(done)])}. " +
+                $"Removed: {Names(gone)}. " +
+                $"Not removed: {Names(pending.Except(gone).ToList())}. " +
                 (copies is null ? "" : $"Copies of all the files are in {copies}. ") +
                 "Plan it again to finish.", e);
         }
@@ -252,6 +257,19 @@ public sealed class RemovalPlanner(
 
             before += file.Bytes;
             meter.Report(before, message);
+        }
+    }
+
+    // Files next to each other in the order that are in one folder, so that they are looked at together.
+    private static IEnumerable<IReadOnlyList<Item>> ByFolder(IReadOnlyList<Item> files)
+    {
+        var start = 0;
+        for (var index = 1; index <= files.Count; index++)
+        {
+            if (index < files.Count && files[index].Path.Parent == files[start].Path.Parent) continue;
+
+            yield return [.. files.Skip(start).Take(index - start)];
+            start = index;
         }
     }
 

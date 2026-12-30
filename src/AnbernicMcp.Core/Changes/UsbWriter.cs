@@ -1,3 +1,4 @@
+using System.Runtime.ExceptionServices;
 using System.Security.Cryptography;
 using AnbernicMcp.Dashboard;
 using AnbernicMcp.Device;
@@ -13,7 +14,9 @@ namespace AnbernicMcp.Changes;
 /// </summary>
 /// <remarks>
 /// USB cannot move a file between folders, so each file is sent next to where it belongs under a part name and
-/// renamed once all have arrived.
+/// renamed once all have arrived. A file it replaces is renamed aside and removed only when the new one has its name:
+/// whatever stops the change, both stay whole on the card. The handheld can refuse a rename without saying, and
+/// report one it made as failed, so after each it is looked at where the file is.
 /// </remarks>
 public sealed class UsbWriter(IUsbCards cards, WifiCheck wifi, DashboardClient client, BackupStore backups)
     : IChangeWriter
@@ -26,27 +29,39 @@ public sealed class UsbWriter(IUsbCards cards, WifiCheck wifi, DashboardClient c
     // Never disposed: that would close the connection, which is the writer's to close.
     private readonly UsbReader _usb = new(_ => Task.FromResult<IUsbCards?>(cards), new DashboardReader(client));
 
+    private readonly List<DevicePath> _leftovers = [];
+
+    private enum Renamed
+    {
+        Done,
+        Not,
+        Unknown,
+    }
+
+    /// <param name="Why">What stopped a file from being given its name.</param>
+    /// <param name="Left">What to say of the card, or null when it is as it was.</param>
+    private sealed record Stopped(AnbernicException Why, string? Left);
+
     public Task EnsureReadyAsync(CancellationToken ct) => Task.CompletedTask;
 
     public bool WifiMissed { get; private set; }
+
+    public IReadOnlyList<DevicePath> Leftovers => _leftovers;
 
     public async Task ReplaceAsync(DevicePath file, byte[] content, CancellationToken ct)
     {
         EnsureReachable(file);
         var folder = file.Parent!;
-        var part = folder.Combine(PartFile.Name(RandomNumberGenerator.GetHexString(12, lowercase: true), 0));
+        var changeId = RandomNumberGenerator.GetHexString(12, lowercase: true);
+        var part = folder.Combine(PartFile.Name(changeId, 0));
         var made = new List<DevicePath>();
         var parts = new List<DevicePath>();
         DevicePath? old = null;
         string? copies = null;
         try
         {
-            if (await _usb.FindAsync(file, ct) is { } there)
-            {
-                // Under the name it has on the card, which may differ in letter case.
-                old = folder.Combine(there.Name);
-                await backups.KeepAsync(_usb, old, copies = backups.NewReplacedFolder(), ct);
-            }
+            old = await FindFileAsync(file, ct);
+            if (old is not null) await backups.KeepAsync(_usb, old, copies = backups.NewReplacedFolder(), ct);
 
             await RemovePartsInAsync(folder, ct);
             await MakeAsync(folder, made, ct);
@@ -76,36 +91,57 @@ public sealed class UsbWriter(IUsbCards cards, WifiCheck wifi, DashboardClient c
             throw;
         }
 
-        var target = old ?? file;
-        try
-        {
-            if (old is not null) await cards.DeleteFileAsync(old, CancellationToken.None);
-            await EnsureFreeAsync(target, CancellationToken.None);
-            await cards.RenameAsync(part, target.Name, CancellationToken.None);
-        }
-        catch (AnbernicException e)
-        {
-            if (old is not null &&
-                await StillThereAsync(old, CancellationToken.None) is var there && there != true)
-                throw new AnbernicException(e.Kind,
-                    (there == false
-                        ? "The edit stopped after the old file was removed."
-                        : "The edit stopped, and it could not be told whether the old file was removed.") +
-                    $" {e.Message} The old file is on this PC in {copies}; the new one is on the card as " +
-                    $"{part.Name}. Plan it again.", e);
+        // Giving up now would leave the change half made.
+        var stopped = old is null
+            ? await PlaceAsync(part, file)
+            : await SwapAsync(old, part, old.Name, PartFile.Aside(old, changeId, 0));
+        if (stopped is null) return;
 
+        if (stopped.Left is null)
+        {
             await TryUndoAsync(parts, made);
-            throw DeviceWriter.Untouched(e);
+            throw DeviceWriter.Untouched(stopped.Why);
         }
+
+        var kept = old is null ? "" : $" A copy of the old file is on this PC in {copies}.";
+        throw new AnbernicException(stopped.Why.Kind,
+            $"The edit stopped part way. {stopped.Why.Message} {stopped.Left}{kept}", stopped.Why);
     }
 
-    public async Task RemoveFileAsync(DevicePath file, CancellationToken ct)
+    public async Task RemoveFilesAsync(
+        IReadOnlyList<DevicePath> files, Action<DevicePath> deleted, ICollection<DevicePath> removed,
+        CancellationToken ct)
     {
-        EnsureRemovable(file);
-        if (PartFile.Is(file.Name)) await RemovePartAsync(file, ct);
-        else await cards.DeleteFileAsync(file, ct);
+        foreach (var file in files) EnsureRemovable(file);
 
-        await EnsureGoneAsync(file, ct);
+        var asked = new List<DevicePath>();
+        AnbernicException? failed = null;
+        foreach (var file in files)
+        {
+            try
+            {
+                if (PartFile.Is(file.Name)) await RemovePartAsync(file, ct);
+                else await cards.DeleteFileAsync(file, ct);
+            }
+            catch (AnbernicException e)
+            {
+                failed = !e.CableUnanswered
+                    ? e
+                    : new AnbernicException(e.Kind, $"{e.Message} It is not known whether {file} was removed.", e)
+                    {
+                        CableUnanswered = true,
+                    };
+                break;
+            }
+
+            asked.Add(file);
+            deleted(file);
+        }
+
+        var stayed = await StayedAsync(asked, ct);
+        foreach (var file in asked.Except(stayed)) removed.Add(file);
+        if (failed is not null) ExceptionDispatchInfo.Throw(failed);
+        if (stayed.Count > 0) throw StillOnTheHandheld(stayed);
     }
 
     public async Task<bool> RemoveEmptyFolderAsync(DevicePath folder, CancellationToken ct)
@@ -153,10 +189,8 @@ public sealed class UsbWriter(IUsbCards cards, WifiCheck wifi, DashboardClient c
             for (var index = 0; index < items.Count; index++)
             {
                 var destination = items[index].Destination;
-                if (await _usb.FindAsync(destination, ct) is not { } there) continue;
+                if (await FindFileAsync(destination, ct) is not { } old) continue;
 
-                // Under the name it has on the card, which may differ in letter case.
-                var old = destination.Parent!.Combine(there.Name);
                 existing[index] = old;
                 await backups.KeepAsync(_usb, old, copies ??= backups.NewReplacedFolder(), ct);
             }
@@ -176,7 +210,7 @@ public sealed class UsbWriter(IUsbCards cards, WifiCheck wifi, DashboardClient c
         }
 
         // Giving up now would leave old and new files mixed.
-        await NameAsync(items, parts, existing, copies);
+        await NameAsync(changeId, items, parts, existing, copies);
     }
 
     private static void EnsureReachable(DevicePath path)
@@ -273,43 +307,132 @@ public sealed class UsbWriter(IUsbCards cards, WifiCheck wifi, DashboardClient c
     }
 
     private async Task NameAsync(
-        IReadOnlyList<WriteItem> items, IReadOnlyList<DevicePath> parts, IReadOnlyList<DevicePath?> existing,
-        string? copies)
+        string changeId, IReadOnlyList<WriteItem> items, IReadOnlyList<DevicePath> parts,
+        IReadOnlyList<DevicePath?> existing, string? copies)
     {
         // Data first, then the files that name it, so that the menu never shows a game that is not all there.
         var order = Enumerable.Range(0, items.Count).OrderBy(index => items[index].Stage).ToList();
         var named = new List<DevicePath>();
-        DevicePath? removing = null;
+        foreach (var index in order)
+        {
+            var destination = items[index].Destination;
+            var old = existing[index];
+            var stopped = old is null
+                ? await PlaceAsync(parts[index], destination)
+                : await SwapAsync(old, parts[index], destination.Name, PartFile.Aside(old, changeId, index));
+            if (stopped is null)
+            {
+                named.Add(destination);
+                continue;
+            }
+
+            var left = order.Skip(named.Count).Select(each => items[each].Destination);
+            var said = stopped.Left is null ? "" :
+                old is null ? $"{stopped.Left} " : $"{stopped.Left} A copy of it is on this PC in {copies}. ";
+            throw new AnbernicException(stopped.Why.Kind,
+                $"The copy stopped part way through. {stopped.Why.Message} " +
+                $"In place: {(named.Count == 0 ? "nothing" : string.Join(", ", named))}. " +
+                $"Not in place: {string.Join(", ", left)}. " +
+                said + "Plan it again; files that arrived are skipped.", stopped.Why);
+        }
+    }
+
+    // A file under the name it has on the card, which may differ in letter case, or null. A folder is refused:
+    // renaming would move a whole one out of the way as readily as a file.
+    private async Task<DevicePath?> FindFileAsync(DevicePath file, CancellationToken ct)
+    {
+        if (await _usb.FindAsync(file, ct) is not { } there) return null;
+        if (there.IsDirectory) throw new AnbernicException(ErrorKind.Refused, $"{file} is a folder.");
+
+        return file.Parent!.Combine(there.Name);
+    }
+
+    // Gives an arrived file a name that no file has yet.
+    private async Task<Stopped?> PlaceAsync(DevicePath part, DevicePath file)
+    {
         try
         {
-            foreach (var index in order)
-            {
-                var destination = items[index].Destination;
-                if (existing[index] is { } old)
-                {
-                    removing = old;
-                    await cards.DeleteFileAsync(old, CancellationToken.None);
-                }
-
-                await EnsureFreeAsync(destination, CancellationToken.None);
-                await cards.RenameAsync(parts[index], destination.Name, CancellationToken.None);
-                removing = null;
-                named.Add(destination);
-            }
+            await EnsureFreeAsync(file, CancellationToken.None);
         }
         catch (AnbernicException e)
         {
-            var left = order.Skip(named.Count).Select(index => items[index].Destination);
-            var lost = "";
-            if (removing is not null &&
-                await StillThereAsync(removing, CancellationToken.None) is var there && there != true)
-                lost = $"{(there == false ? "Now" : "May now be")} only on this PC, in {copies}: {removing}. ";
-            throw new AnbernicException(e.Kind,
-                $"The copy stopped part way through. {e.Message} " +
-                $"In place: {(named.Count == 0 ? "nothing" : string.Join(", ", named))}. " +
-                $"Not in place: {string.Join(", ", left)}. " +
-                lost + "Plan it again; files that arrived are skipped.", e);
+            return new Stopped(e, null);
         }
+
+        var (named, why) = await RenameAsync(part, file.Name);
+        return named switch
+        {
+            Renamed.Done => null,
+            Renamed.Not => new Stopped(why!, null),
+            _ => new Stopped(why!, $"It could not be told whether {file} was written."),
+        };
+    }
+
+    // The old file is moved out of the way rather than removed, so that a whole one is on the card until the new one
+    // has its name.
+    private async Task<Stopped?> SwapAsync(DevicePath old, DevicePath part, string name, DevicePath aside)
+    {
+        var (moved, why) = await RenameAsync(old, aside.Name);
+        if (moved == Renamed.Not) return new Stopped(why!, null);
+        if (moved == Renamed.Unknown)
+            return new Stopped(why!,
+                $"It could not be told whether {old} was moved: if it is not there, it is on the card as {aside.Name}.");
+
+        var (named, then) = await RenameAsync(part, name);
+        if (named == Renamed.Done)
+        {
+            await RemoveAsideAsync(aside);
+            return null;
+        }
+
+        if (named == Renamed.Unknown)
+            return new Stopped(then!,
+                $"It could not be told whether {old} was replaced. If it is not there, it is on the card as " +
+                $"{aside.Name}.");
+
+        var (back, _) = await RenameAsync(aside, old.Name);
+        return new Stopped(then!, back == Renamed.Done
+            ? null
+            : $"{old} is not in its place: on the card the old file is {aside.Name} and the new one {part.Name}.");
+    }
+
+    // The handheld can refuse a rename without a word, or make it and report a failure: only looking tells.
+    private async Task<(Renamed Outcome, AnbernicException? Why)> RenameAsync(DevicePath item, string newName)
+    {
+        AnbernicException? failed = null;
+        try
+        {
+            await cards.RenameAsync(item, newName, CancellationToken.None);
+        }
+        catch (AnbernicException e)
+        {
+            // A call with no answer may still be made, so nothing seen now can be counted on.
+            if (e.CableUnanswered) return (Renamed.Unknown, e);
+            failed = e;
+        }
+
+        var there = await StillThereAsync(item.Parent!.Combine(newName), CancellationToken.None);
+        var still = await StillThereAsync(item, CancellationToken.None);
+        if (there == true && still == false) return (Renamed.Done, null);
+
+        failed ??= new AnbernicException(ErrorKind.Unavailable, $"The handheld did not rename {item} to {newName}.");
+        return (there == false && still == true ? Renamed.Not : Renamed.Unknown, failed);
+    }
+
+    // The new file is in place, so an old copy that stays behind is only to be told about.
+    private async Task RemoveAsideAsync(DevicePath aside)
+    {
+        try
+        {
+            await cards.DeleteFileAsync(aside, CancellationToken.None);
+            if (await _usb.FindAsync(aside, CancellationToken.None) is null) return;
+        }
+        catch (AnbernicException)
+        {
+            // It is told about, as one that stayed.
+        }
+
+        _leftovers.Add(aside);
     }
 
     // Renaming onto a name that exists overwrites it without a word and leaves a ghost, so it is never asked for.
@@ -324,9 +447,40 @@ public sealed class UsbWriter(IUsbCards cards, WifiCheck wifi, DashboardClient c
     // What the cable does not see it "deletes" without a word.
     private async Task EnsureGoneAsync(DevicePath path, CancellationToken ct)
     {
-        if (await StillThereAsync(path, ct) == true)
-            throw new AnbernicException(ErrorKind.Unavailable,
-                $"{path} is still on the handheld: it could not be removed over USB.");
+        if (await StillThereAsync(path, ct) == true) throw StillOnTheHandheld([path]);
+    }
+
+    private static AnbernicException StillOnTheHandheld(IReadOnlyList<DevicePath> paths) => new(ErrorKind.Unavailable,
+        $"{string.Join(", ", paths)} {(paths.Count == 1 ? "is" : "are")} still on the handheld: " +
+        "it could not be removed over USB.");
+
+    // Those of one folder that are seen to be there still: one listing, and one question for the rest.
+    private async Task<IReadOnlyList<DevicePath>> StayedAsync(IReadOnlyList<DevicePath> paths, CancellationToken ct)
+    {
+        if (paths.Count == 0) return [];
+
+        var folder = paths[0].Parent!;
+        var stayed = new List<DevicePath>();
+        try
+        {
+            var listing = await _usb.BrowseAsync(folder, ct);
+            stayed.AddRange(paths.Where(path => listing?.Find(path) is not null));
+        }
+        catch (AnbernicException)
+        {
+            // The cable is out: only the dashboard can say.
+        }
+
+        var unseen = paths.Except(stayed).ToList();
+        if (unseen.Count == 0) return stayed;
+
+        await AskAsync(async limit =>
+        {
+            var listing = await _dashboard.BrowseAsync(folder, limit);
+            stayed.AddRange(unseen.Where(path => listing?.Find(path) is not null));
+            return null;
+        }, ct);
+        return stayed;
     }
 
     /// <summary>Null when neither the cable nor the dashboard can say.</summary>

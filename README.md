@@ -93,6 +93,11 @@ or its result says so:
 Do not unplug the cable during a copy: in a trial, pulling it crashed the handheld. Set Idle Sleep to off on the
 handheld before a large copy (not tested whether it is needed).
 
+A file being replaced is first renamed to `.anbernic-….old` beside it, and deleted once the new one has its name. If a
+change stops between the two, both are on the card and the message names them: give the one you want the old name, in
+File Explorer. If the handheld stops answering, the server says the cable is still busy until it does; if it never does,
+unplug the cable and plug it in again.
+
 ## Backups
 
 Under `ANBERNIC_BACKUP_DIR`:

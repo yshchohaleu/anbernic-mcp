@@ -93,6 +93,20 @@ public class PartFileTests(DashboardFixture dashboard) : IAsyncLifetime
     }
 
     [Fact]
+    public async Task A_file_set_aside_over_usb_is_not_backed_up()
+    {
+        await Card("/mnt/mmc/MUOS/save/file/a.srm", "save a");
+        await Card("/mnt/mmc/MUOS/save/file/.anbernic-0123456789ab-0-a.srm.old", "the save before");
+        var saves = new SaveBackups(
+            new DashboardReaders(_client), new CardLayout(), Parts.Menus(_client),
+            _store, _changes, TimeProvider.System);
+
+        var backup = await saves.CreateAsync(null, Ct);
+
+        Assert.Equal(1, backup.Files);
+    }
+
+    [Fact]
     public async Task Part_files_are_not_backed_up()
     {
         await Card("/mnt/mmc/MUOS/save/file/a.srm", "save a");

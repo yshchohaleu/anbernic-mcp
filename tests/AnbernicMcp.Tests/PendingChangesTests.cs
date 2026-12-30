@@ -39,6 +39,8 @@ public class PendingChangesTests
     {
         public bool WifiMissed => router.WifiMissed;
 
+        public IReadOnlyList<DevicePath> Leftovers => [];
+
         public Task EnsureReadyAsync(CancellationToken ct) => router.Locked
             ? throw new AnbernicException(ErrorKind.NeedsUnlock, "locked")
             : Task.CompletedTask;
@@ -50,7 +52,8 @@ public class PendingChangesTests
             Func<CancellationToken, Task> beforeMoving, IProgress<TransferProgress>? progress, CancellationToken ct) =>
             throw new NotSupportedException();
 
-        public Task RemoveFileAsync(DevicePath file, CancellationToken ct) => throw new NotSupportedException();
+        public Task RemoveFilesAsync(IReadOnlyList<DevicePath> files, Action<DevicePath> deleted,
+            ICollection<DevicePath> removed, CancellationToken ct) => throw new NotSupportedException();
 
         public Task<bool> RemoveEmptyFolderAsync(DevicePath folder, CancellationToken ct) =>
             throw new NotSupportedException();

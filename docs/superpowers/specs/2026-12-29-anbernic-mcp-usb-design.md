@@ -80,7 +80,8 @@ alike. Writing goes over the cable whenever it is there. So:
 A check over Wi-Fi stops something only when the dashboard answers and the answer says no. No answer, a time limit,
 an error and a status that is not updating all count as "not checked".
 
-The dashboard is given about 3 seconds to answer at all. A silent one is not asked again for 30 seconds.
+The dashboard is given 3 seconds for each thing it is asked. One that does not answer in that time is not asked again
+for 30 seconds. What a slow Wi-Fi cannot be asked in that time counts as not checked.
 
 | Check | When Wi-Fi says no | When Wi-Fi does not answer |
 |---|---|---|
@@ -98,9 +99,18 @@ gave is kept on the PC and used when Wi-Fi does not answer. With none kept, they
 
 - One connection per tool call, closed after it.
 - A file is found ignoring letter case, as on the card.
+- The library leaves out what it fails to read of a folder and says nothing, so a folder is listed until two reads in
+  a row name the same things. What fails every time stays unseen.
 - There is no reading part of a file: `read_file` fetches all of it and keeps the part asked for. Comparing contents
   fetches the whole file, as it does today.
 - A half-copied file left by a stopped copy is not listed over USB. It takes room until it is cleared.
+
+## A call that gets no answer
+
+The library runs every call of the process on one thread. A call given up after its time (5 minutes; 30 seconds to open
+the connection) still runs when it can. Until it ends no other is made: each says the cable is still busy. Each call
+either looks or changes one thing, so one given up never goes on to a second change. After one that changes something,
+the result says it could not be told whether it was done.
 
 ## Writing over USB
 
@@ -116,26 +126,33 @@ when it answers.
    leading dot keeps it out of the game list.
 3. After each file, check its size.
 4. Copy the files being replaced to the PC and run the last checks.
-5. One file at a time, data before the files that name it: delete the old one, see that it is gone, rename the new one.
+5. One file at a time, data before the files that name it. A new file is renamed to its name. Where one replaces a file:
+   rename the old one to `.anbernic-<change id>-<number>-<its name>.old`, rename the new one to the name, then delete
+   the old one. After each rename the folder is looked at: the handheld can refuse a rename without saying, and report
+   one it made as failed. A folder under the name is refused.
 
 A failure before step 5 removes the part files and the folders this change made: nothing changed. A file whose send
-was stopped is removed by its name, without needing to see it (send one byte over it, delete). A failure in step 5
-stops, and names what is in place, what is not, and which old files are now only on the PC.
+was stopped is removed by its name, without needing to see it (send one byte over it, delete). In step 5, when the new
+file cannot be named, the old one is renamed back and that file is as it was. When that cannot be done either, or it
+cannot be told what happened, the change stops and names the files on the card and the copy on the PC. An old file that
+cannot be deleted does not fail the change: the result names it.
 
-**Part files** are the server's own, and the one exception to the rule that it writes no name starting with a dot. One
-left behind is removed by the next change that writes to its folder, if it can be seen. It is never backed up as a
-save.
+**The server's own names**, part files and files set aside, are the one exception to the rule that it writes no name
+starting with a dot. A part file left behind is removed by the next change that writes to its folder, if it can be seen.
+A file set aside is deleted only right after its replacement is in place, never later: it may be the only whole copy on
+the card. Neither is backed up as a save. The old name in one set aside is cut where the path would pass the 255
+characters the library takes.
 
-One thing is weaker than today. The dashboard replaces a file in one step; over USB, for a moment, neither the old nor
-the new file has the name. If it breaks there, the old one is on the PC and the new one is in its part file.
+One thing is weaker than today. The dashboard replaces a file in one step; over USB it takes two renames, and between
+them neither file has the name. If it breaks there, both are on the card and the old one is on the PC too.
 
-**Edit.** The same steps for one file, reading it back and comparing the contents before the old one is deleted.
+**Edit.** The same steps for one file, reading it back and comparing the contents before the old one is renamed.
 
-**Removal.** Copies go to the PC, then files are deleted, each folder looked at again just before. A folder is deleted
-only when it is listed as empty. A removal that would go through a link is made over Wi-Fi only; without Wi-Fi, links
+**Removal.** Copies go to the PC, then files are deleted, each folder looked at just before and once after its files
+have gone. A folder is deleted only when it is listed as empty. A removal that would go through a link is made over Wi-Fi only; without Wi-Fi, links
 cannot be told apart, and the cards are expected to hold none (check 5 below).
 
-**While it runs.** Progress is reported as today, and says the copy is over USB and not to unplug. Cancelling before
+**While it runs.** Progress is reported as today, for removing too, and says it is over USB and not to unplug. Cancelling before
 files get their real names stops and cleans up; after that it is not possible. Time limits are generous: in the trial,
 deleting one half-copied file took 146 seconds.
 
@@ -190,7 +207,8 @@ If 1, 4 or 7 fails, the design comes back for another look.
 ## Testing
 
 - Reading, route choice and write steps run against a stand-in card that refuses what the real one does and fails the
-  test on a rename onto an existing name. In the dashboard tests the stand-in works on the container's card.
+  test on a rename onto an existing name. In the dashboard tests the stand-in works on the container's card. It can
+  leave a call unanswered and carry it out later, ignore a rename, report a done one as failed, and refuse a long path.
 - Wi-Fi off is a dashboard client that gets no answer: every USB operation still works, within a time limit.
 - A failure at each step leaves what the message says it leaves.
 - The full tests run on Windows and Linux, as today.

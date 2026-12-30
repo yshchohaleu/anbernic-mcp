@@ -294,7 +294,8 @@ public class RemovalTests(DashboardFixture dashboard) : IAsyncLifetime
         var disc = Path.Combine(copies, "mmc", "ROMS", "PS", "Game", ".hidden", "Disc 1.chd");
         Assert.Equal("disc1", await File.ReadAllTextAsync(disc, Ct));
         Assert.Equal($"Removed 3 files (15 B) from mmc. Copies are in {copies}. Done over Wi-Fi.", result);
-        Assert.Equal((15L, 15L), (seen[^1].Done, seen[^1].Total));
+        // 15 bytes copied, then 3 files removed.
+        Assert.Equal((18L, 18L), (seen[^1].Done, seen[^1].Total));
     }
 
     [Fact]
@@ -305,6 +306,18 @@ public class RemovalTests(DashboardFixture dashboard) : IAsyncLifetime
         Assert.Null(await Browse(Game));
         Assert.False(Directory.Exists(Path.Combine(_pc, "removed")));
         Assert.Equal("Removed 3 files (15 B) from mmc. No copy was kept. Done over Wi-Fi.", result);
+    }
+
+    [Fact]
+    public async Task The_removal_itself_reports_progress()
+    {
+        var seen = new List<TransferProgress>();
+        var change = await PlanWithoutCopy(Game);
+
+        await _changes.ApplyAsync(change.Id, change.Summary, new Reports(seen), Ct);
+
+        Assert.Equal((3L, 3L), (seen[^1].Done, seen[^1].Total));
+        Assert.Matches(@"^Removing .+ \(3 of 3\)$", seen[^1].Message);
     }
 
     [Fact]

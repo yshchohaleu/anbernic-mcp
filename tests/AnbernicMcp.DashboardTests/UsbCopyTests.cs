@@ -91,7 +91,7 @@ public class UsbCopyTests(DashboardFixture dashboard) : IAsyncLifetime
         var kept = false;
         _usb.Before = (operation, path) =>
         {
-            if (operation == "delete" && path.Name == "a.chd") kept = File.Exists(Kept("mmc", "ROMS", "PS", "a.chd"));
+            if (operation == "rename" && path.Name == "a.chd") kept = File.Exists(Kept("mmc", "ROMS", "PS", "a.chd"));
         };
 
         await Copy([Item("ROMS/PS/a.chd", "new")]);
@@ -173,25 +173,36 @@ public class UsbCopyTests(DashboardFixture dashboard) : IAsyncLifetime
     }
 
     [Fact]
-    public async Task A_failure_between_delete_and_rename_says_where_the_old_file_is()
+    public async Task A_file_that_cannot_be_named_leaves_the_old_one_in_its_place()
     {
         await Card($"{Ps}/a.chd", "old");
-        _usb.Before = (operation, _) =>
+        _usb.Before = (operation, path) =>
         {
-            if (operation == "rename") throw new AnbernicException(ErrorKind.Unavailable, "The cable came out.");
+            if (operation == "rename" && path.Name.EndsWith(".part"))
+                throw new AnbernicException(ErrorKind.Unavailable, "The handheld said no.");
         };
 
         var error = await Assert.ThrowsAsync<AnbernicException>(() => Copy([Item("ROMS/PS/a.chd", "new")]));
 
-        var folder = Assert.Single(Directory.GetDirectories(Path.Combine(_pc, "replaced")));
         Assert.Equal(
-            "The copy stopped part way through. The cable came out. In place: nothing. " +
-            "Not in place: mmc/ROMS/PS/a.chd. " +
-            $"Now only on this PC, in {folder}: mmc/ROMS/PS/a.chd. " +
-            "Plan it again; files that arrived are skipped.",
+            "The copy stopped part way through. The handheld said no. In place: nothing. " +
+            "Not in place: mmc/ROMS/PS/a.chd. Plan it again; files that arrived are skipped.",
             error.Message);
-        Assert.Equal("old", await File.ReadAllTextAsync(Kept("mmc", "ROMS", "PS", "a.chd"), Ct));
+        Assert.Equal("old", await OnCard($"{Ps}/a.chd"));
         Assert.Equal("new", await OnCard($"{Ps}/.anbernic-{Change}-0.part"));
+        Assert.Equal("old", await File.ReadAllTextAsync(Kept("mmc", "ROMS", "PS", "a.chd"), Ct));
+    }
+
+    [Fact]
+    public async Task A_folder_is_not_moved_aside_for_a_file()
+    {
+        await Card($"{Ps}/Game/d.chd", "disc");
+
+        var error = await Assert.ThrowsAsync<AnbernicException>(() => Copy([Item("ROMS/PS/Game", "new")]));
+
+        Assert.StartsWith("Nothing on the handheld was changed. mmc/ROMS/PS/Game is a folder.", error.Message);
+        Assert.Equal("disc", await OnCard($"{Ps}/Game/d.chd"));
+        Assert.Equal("", await PartFiles());
     }
 
     [Fact]
@@ -218,6 +229,17 @@ public class UsbCopyTests(DashboardFixture dashboard) : IAsyncLifetime
         Assert.Equal("", await PartFiles());
         Assert.Null(await OnCard("/mnt/mmc/MUOS/anbernic-staging/ffffffffffff/0-x.chd"));
         Assert.Equal("new", await OnCard($"{Ps}/a.chd"));
+    }
+
+    // It may be the only whole copy of its file on the card.
+    [Fact]
+    public async Task A_file_set_aside_earlier_is_left_alone()
+    {
+        await Card($"{Ps}/.anbernic-ffffffffffff-0-a.chd.old", "the only copy");
+
+        await Copy([Item("ROMS/PS/a.chd", "new")]);
+
+        Assert.Equal("the only copy", await OnCard($"{Ps}/.anbernic-ffffffffffff-0-a.chd.old"));
     }
 
     [Theory]

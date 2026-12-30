@@ -21,9 +21,22 @@ public sealed class DeviceWriter(DashboardClient client, BackupStore backups) : 
 
     public bool WifiMissed => false;
 
+    // The dashboard moves a file over the old one in one step, so none is ever left aside.
+    public IReadOnlyList<DevicePath> Leftovers => [];
+
     public Task EnsureReadyAsync(CancellationToken ct) => client.EnsureUnlockedAsync(ct);
 
-    public Task RemoveFileAsync(DevicePath file, CancellationToken ct) => client.RemoveFileAsync(file, ct);
+    public async Task RemoveFilesAsync(
+        IReadOnlyList<DevicePath> files, Action<DevicePath> deleted, ICollection<DevicePath> removed,
+        CancellationToken ct)
+    {
+        foreach (var file in files)
+        {
+            await client.RemoveFileAsync(file, ct);
+            removed.Add(file);
+            deleted(file);
+        }
+    }
 
     public Task<bool> RemoveEmptyFolderAsync(DevicePath folder, CancellationToken ct) =>
         client.RemoveEmptyFolderAsync(folder, ct);

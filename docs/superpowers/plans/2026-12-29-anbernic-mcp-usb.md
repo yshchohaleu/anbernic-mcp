@@ -16,10 +16,10 @@
 
 - Work on branch `usb-changes`, created from `main`.
 - The cable is used for a path only when all hold: Windows; `ANBERNIC_USB` is not `off`; the device on it is made by `MustardOS`; the path is on `mmc` (SD1) or `sdcard` (SD2). When the dashboard answers, also: the device's model equals the board name in `system/device/config/board/name`, ignoring case, and each card has the same capacity on both, within 8 MiB. When it does not, the maker is enough.
-- A Wi-Fi check never holds a USB operation up: the dashboard has 3 seconds to answer, and a silent one is not asked again for 30 seconds. Only an answer that says no stops anything. Everything else is "not checked", and the person is told.
+- A Wi-Fi check never holds a USB operation up: the dashboard has 3 seconds to answer each question, and a silent one is not asked again for 30 seconds. Only an answer that says no stops anything. Everything else is "not checked", and the person is told.
 - Without the cable, behaviour is as today, apart from the two sentences of Task 2.
 - Passwords and tokens are hidden whichever way a file is read.
-- Part files are named `.anbernic-<change id>-<number>.part`. They are the only dot names the server writes.
+- Part files are named `.anbernic-<change id>-<number>.part`, and a file set aside while its replacement takes its name `.anbernic-<change id>-<number>-<name>.old` (added after the final review). They are the only dot names the server writes.
 - Never send over, or rename onto, a name that exists.
 - A send stopped part way leaves a half file on the card that the dashboard shows but USB neither lists nor deletes (`docs/superpowers/notes/usb-handheld.md`). To remove it: delete it, send one byte over its name, delete again.
 - Over USB a folder is deleted only when empty. The one exception is the server's own `MUOS/anbernic-staging`.

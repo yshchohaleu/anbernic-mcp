@@ -39,12 +39,18 @@ public sealed class WifiCheck(DashboardClient client, TimeProvider time)
     {
         if (!await AnswersAsync(ct)) return new Answer(false, null);
 
+        // The dashboard can answer once and then stop, so each question has its time as the first did.
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        limit.CancelAfter(AnswerWithin);
         try
         {
-            return new Answer(true, await question(ct));
+            return new Answer(true, await question(limit.Token));
         }
-        catch (Exception) when (!ct.IsCancellationRequested)
+        catch (Exception e) when (!ct.IsCancellationRequested)
         {
+            if (limit.IsCancellationRequested || e is AnbernicException { Kind: ErrorKind.Unreachable })
+                Interlocked.Exchange(ref _silentAt, time.GetTimestamp());
+
             // Whatever went wrong, it is not the handheld saying no.
             return new Answer(false, null);
         }

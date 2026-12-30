@@ -79,7 +79,8 @@ public class UsbOfflineWriteTests(DashboardFixture dashboard) : IAsyncLifetime
         await using var edit = await Writer(client);
         await edit.ReplaceAsync(DevicePath.Of("mmc", "ROMS/PS/x.chd"), "xx"u8.ToArray(), Ct);
         await using var removal = await Writer(client);
-        await removal.RemoveFileAsync(DevicePath.Of("mmc", "ROMS/PS/New/b.chd"), Ct);
+        await removal.RemoveFilesAsync(
+            [DevicePath.Of("mmc", "ROMS/PS/New/b.chd")], _ => { }, new List<DevicePath>(), Ct);
         var gone = await removal.RemoveEmptyFolderAsync(DevicePath.Of("mmc", "ROMS/PS/New"), Ct);
 
         Assert.True(gone);
@@ -246,13 +247,16 @@ public class UsbOfflineWriteTests(DashboardFixture dashboard) : IAsyncLifetime
     public async Task A_pulled_cable_during_a_copy_claims_nothing_that_is_not_known(bool answers)
     {
         await Card($"{Ps}/a.chd", "old");
-        PullAtDeleteOf("a.chd");
+        PullAtRenameOf("a.chd");
         await using var writer = await Writer(answers ? _live : _silent);
 
         var error = await Assert.ThrowsAsync<AnbernicException>(
             () => Copy(writer, [Item("ROMS/PS/a.chd", "new")], Ct));
 
-        var lost = answers ? "" : $"May now be only on this PC, in {Replaced()}: mmc/ROMS/PS/a.chd. ";
+        var lost = answers
+            ? ""
+            : "It could not be told whether mmc/ROMS/PS/a.chd was moved: if it is not there, it is on the card as " +
+              $".anbernic-{Change}-0-a.chd.old. A copy of it is on this PC in {Replaced()}. ";
         Assert.Equal(
             "The copy stopped part way through. The cable came out. In place: nothing. " +
             $"Not in place: mmc/ROMS/PS/a.chd. {lost}Plan it again; files that arrived are skipped.",
@@ -265,30 +269,31 @@ public class UsbOfflineWriteTests(DashboardFixture dashboard) : IAsyncLifetime
     [InlineData(true)]
     public async Task A_pulled_cable_during_an_edit_claims_nothing_that_is_not_known(bool answers)
     {
-        PullAtDeleteOf("x.chd");
+        PullAtRenameOf("x.chd");
         await using var writer = await Writer(answers ? _live : _silent);
 
         var error = await Assert.ThrowsAsync<AnbernicException>(
             () => writer.ReplaceAsync(DevicePath.Of("mmc", "ROMS/PS/x.chd"), "xx"u8.ToArray(), Ct));
 
         var part = await PartFiles();
+        var id = part[(part.LastIndexOf('/') + 1)..^".part".Length];
         Assert.StartsWith(
             answers
                 ? "Nothing on the handheld was changed. The cable came out."
-                : "The edit stopped, and it could not be told whether the old file was removed. The cable came " +
-                  $"out. The old file is on this PC in {Replaced()}; the new one is on the card as " +
-                  $"{part[(part.LastIndexOf('/') + 1)..]}. Plan it again.",
+                : "The edit stopped part way. The cable came out. It could not be told whether mmc/ROMS/PS/x.chd " +
+                  $"was moved: if it is not there, it is on the card as {id}-x.chd.old. A copy of the old file is " +
+                  $"on this PC in {Replaced()}.",
             error.Message);
         Assert.Equal("x", await OnCard($"{Ps}/x.chd"));
     }
 
-    // From the delete on, nothing gets through.
-    private void PullAtDeleteOf(string name)
+    // From the rename on, nothing gets through.
+    private void PullAtRenameOf(string name)
     {
         var pulled = false;
         _usb.Before = (operation, path) =>
         {
-            pulled |= operation == "delete" && path.Name == name;
+            pulled |= operation == "rename" && path.Name == name;
             if (pulled) throw new AnbernicException(ErrorKind.Unavailable, "The cable came out.");
         };
     }

@@ -269,13 +269,13 @@ public sealed class SaveBackups(
     {
         if (await reader.BrowseAsync(folder, ct) is not { } listing) return;
 
-        // Links are left out: they would copy what is elsewhere, or go round in a circle. So is what a cut-off
-        // copy over USB left: half a save is not a save.
+        // Links are left out: they would copy what is elsewhere, or go round in a circle. So is what a change over
+        // USB left: half a save is not a save, and one set aside is the save that was replaced.
         foreach (var item in listing.Items.Where(item => !item.IsLink))
         {
             var path = folder.Combine(item.Name);
             if (item.IsDirectory) await WalkAsync(reader, path, found, ct);
-            else if (!PartFile.Is(item.Name)) found.Add((path, item));
+            else if (!PartFile.Is(item.Name) && !PartFile.IsAside(item.Name)) found.Add((path, item));
         }
     }
 }

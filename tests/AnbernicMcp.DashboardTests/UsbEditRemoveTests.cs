@@ -11,7 +11,8 @@ namespace AnbernicMcp.DashboardTests;
 [Collection("dashboard")]
 public class UsbEditRemoveTests(DashboardFixture dashboard) : IAsyncLifetime
 {
-    private const string Settings = "/mnt/mmc/MUOS/pickles/settings/example.ini";
+    private const string SettingsFolder = "/mnt/mmc/MUOS/pickles/settings";
+    private const string Settings = $"{SettingsFolder}/example.ini";
     private const string Ps = "/mnt/mmc/ROMS/PS";
 
     private static readonly DevicePath SettingsPath = DevicePath.Of("mmc", "MUOS/pickles/settings/example.ini");
@@ -51,6 +52,13 @@ public class UsbEditRemoveTests(DashboardFixture dashboard) : IAsyncLifetime
 
     private async Task<string> PartFiles() =>
         (await dashboard.ExecAsync("find /mnt/mmc /mnt/sdcard -name '*.part'")).Trim();
+
+    // The files under the server's own names: what arrived and what was set aside.
+    private async Task<string> OwnFiles(string folder) =>
+        (await dashboard.ExecAsync($"find '{folder}' -name '.anbernic-*' | sort")).Trim();
+
+    private async Task<string> SetAside() =>
+        (await dashboard.ExecAsync($"find '{SettingsFolder}' -name '.anbernic-*.old'")).Trim();
 
     private async Task<UsbWriter> Writer() =>
         new((await _usb.OpenAsync(Ct))!, Parts.Wifi(_client), _client, _store);
@@ -129,37 +137,167 @@ public class UsbEditRemoveTests(DashboardFixture dashboard) : IAsyncLifetime
     }
 
     [Fact]
-    public async Task A_failure_before_the_old_file_goes_changes_nothing()
+    public async Task A_failure_setting_the_old_file_aside_changes_nothing()
     {
         _usb.Before = (operation, path) =>
         {
-            if (operation == "delete" && path.Name == "example.ini")
-                throw new AnbernicException(ErrorKind.Unavailable, "The cable came out.");
+            if (operation == "rename" && path.Name == "example.ini")
+                throw new AnbernicException(ErrorKind.Unavailable, "The handheld said no.");
         };
 
         var error = await EditFails();
 
-        Assert.StartsWith("Nothing on the handheld was changed. The cable came out.", error.Message);
+        Assert.StartsWith("Nothing on the handheld was changed. The handheld said no.", error.Message);
         Assert.Equal("a = 1\n", await OnCard(Settings));
-        Assert.Equal("", await PartFiles());
+        Assert.Equal("", await OwnFiles(SettingsFolder));
     }
 
     [Fact]
-    public async Task An_edit_that_stops_after_the_old_file_went_says_where_both_are()
+    public async Task A_new_file_that_cannot_be_named_leaves_the_old_one_in_its_place()
     {
-        _usb.Before = (operation, _) =>
+        _usb.Before = (operation, path) =>
         {
-            if (operation == "rename") throw new AnbernicException(ErrorKind.Unavailable, "The cable came out.");
+            if (operation == "rename" && path.Name.EndsWith(".part"))
+                throw new AnbernicException(ErrorKind.Unavailable, "The handheld said no.");
         };
 
         var error = await EditFails();
 
-        var part = await PartFiles();
+        Assert.StartsWith("Nothing on the handheld was changed. The handheld said no.", error.Message);
+        Assert.Equal("a = 1\n", await OnCard(Settings));
+        Assert.Equal("", await OwnFiles(SettingsFolder));
+    }
+
+    // The library drops the handheld's answer to a rename, so a refused one looks like a done one.
+    [Theory]
+    [InlineData("example.ini")]
+    [InlineData(".part")]
+    public async Task A_rename_the_handheld_does_not_do_is_not_reported_done(string ignored)
+    {
+        _usb.Ignores = (operation, path) => operation == "rename" && path.Name.EndsWith(ignored);
+
+        var error = await EditFails();
+
+        Assert.StartsWith("Nothing on the handheld was changed. The handheld did not rename mmc/", error.Message);
+        Assert.Equal("a = 1\n", await OnCard(Settings));
+        Assert.Equal("", await OwnFiles(SettingsFolder));
+    }
+
+    [Fact]
+    public async Task A_rename_done_but_reported_failed_counts_as_done()
+    {
+        await Card(Settings, "a = 1\n");
+        _usb.After = (operation, _) =>
+        {
+            if (operation == "rename") throw new AnbernicException(ErrorKind.Unavailable, "The answer was lost.");
+        };
+        await using var writer = await Writer();
+
+        await writer.ReplaceAsync(SettingsPath, "a = 2\n"u8.ToArray(), Ct);
+
+        Assert.Equal("a = 2\n", await OnCard(Settings));
+        Assert.Equal("", await OwnFiles(SettingsFolder));
+    }
+
+    [Fact]
+    public async Task An_edit_cut_off_between_the_renames_leaves_both_files_and_says_where()
+    {
+        var pulled = false;
+        _usb.Before = (operation, path) =>
+        {
+            pulled |= operation == "rename" && path.Name.EndsWith(".part");
+            if (pulled) throw new AnbernicException(ErrorKind.Unavailable, "The cable came out.");
+        };
+
+        var error = await EditFails();
+
+        var aside = await SetAside();
+        var part = (await PartFiles());
         Assert.Equal(
-            $"The edit stopped after the old file was removed. The cable came out. The old file is on this PC in " +
-            $"{Replaced()}; the new one is on the card as {part[(part.LastIndexOf('/') + 1)..]}. Plan it again.",
+            "The edit stopped part way. The cable came out. mmc/MUOS/pickles/settings/example.ini is not in its " +
+            $"place: on the card the old file is {aside[(aside.LastIndexOf('/') + 1)..]} and the new one " +
+            $"{part[(part.LastIndexOf('/') + 1)..]}. A copy of the old file is on this PC in {Replaced()}.",
             error.Message);
+        Assert.Null(await OnCard(Settings));
+        Assert.Equal("a = 1\n", await OnCard(aside));
         Assert.Equal("a = 2\n", await OnCard(part));
+    }
+
+    // A call the library has not answered can still be carried out later.
+    [Theory]
+    [InlineData("example.ini", "moved", null)]
+    [InlineData(".part", "replaced", "a = 2\n")]
+    public async Task A_rename_with_no_answer_loses_nothing_when_it_happens_later(
+        string stuck, string said, string? inPlace)
+    {
+        _usb.Stuck = (operation, path) => operation == "rename" && path.Name.EndsWith(stuck);
+
+        var error = await EditFails();
+        await _usb.AnswerAsync();
+
+        Assert.StartsWith("The edit stopped part way.", error.Message);
+        Assert.Contains(
+            $"It could not be told whether mmc/MUOS/pickles/settings/example.ini was {said}", error.Message);
+        Assert.Equal("a = 1\n", await OnCard(await SetAside()));
+        Assert.Equal(inPlace, await OnCard(Settings));
+    }
+
+    [Fact]
+    public async Task An_old_copy_that_cannot_be_removed_is_told_about()
+    {
+        await Card(Settings, "a = 1\n");
+        _usb.Before = (operation, path) =>
+        {
+            if (operation == "delete" && path.Name.EndsWith(".old"))
+                throw new AnbernicException(ErrorKind.Unavailable, "The handheld said no.");
+        };
+
+        var result = await Apply(await Editor().PlanAsync(SettingsPath, [new("a = 1", "a = 2")], Ct));
+
+        var aside = await SetAside();
+        Assert.EndsWith(
+            "Done over the USB cable. Old copies that could not be removed are still on the card, and can be " +
+            $"deleted by hand: mmc/{aside["/mnt/mmc/".Length..]}.", result);
+        Assert.Equal("a = 2\n", await OnCard(Settings));
+        Assert.Equal("a = 1\n", await OnCard(aside));
+    }
+
+    [Fact]
+    public async Task A_file_near_the_longest_path_can_still_be_edited()
+    {
+        var path = $"ROMS/PS/{new string('d', 100)}/{new string('n', 130)}.cfg";
+        await Card($"/mnt/mmc/{path}", "old");
+        await using var writer = await Writer();
+
+        await writer.ReplaceAsync(DevicePath.Of("mmc", path), "new"u8.ToArray(), Ct);
+
+        Assert.Equal("new", await OnCard($"/mnt/mmc/{path}"));
+        Assert.Equal("", await OwnFiles(Ps));
+    }
+
+    [Fact]
+    public async Task A_folder_is_not_moved_aside_for_a_file()
+    {
+        await Card($"{Ps}/Game/d.chd", "disc");
+        await using var writer = await Writer();
+
+        var error = await Assert.ThrowsAsync<AnbernicException>(
+            () => writer.ReplaceAsync(DevicePath.Of("mmc", "ROMS/PS/Game"), "new"u8.ToArray(), Ct));
+
+        Assert.StartsWith("Nothing on the handheld was changed. mmc/ROMS/PS/Game is a folder.", error.Message);
+        Assert.Equal("disc", await OnCard($"{Ps}/Game/d.chd"));
+    }
+
+    [Fact]
+    public async Task A_removal_with_no_answer_does_not_claim_the_file_stayed()
+    {
+        await Card($"{Ps}/a.chd", "a");
+        _usb.Stuck = (operation, path) => operation == "delete" && path.Name == "a.chd";
+        var change = await Remover().PlanAsync("mmc", ["ROMS/PS/a.chd"], keepCopy: false, Ct);
+
+        var error = await Assert.ThrowsAsync<AnbernicException>(() => Apply(change));
+
+        Assert.Contains("It is not known whether mmc/ROMS/PS/a.chd was removed.", error.Message);
     }
 
     [Fact]
@@ -173,6 +311,61 @@ public class UsbEditRemoveTests(DashboardFixture dashboard) : IAsyncLifetime
 
         Assert.EndsWith("Done over the USB cable.", result);
         Assert.Equal("x.chd", await Names(Ps));
+    }
+
+    private sealed class Messages : IProgress<TransferProgress>
+    {
+        public List<string> Seen { get; } = [];
+
+        public void Report(TransferProgress value) => Seen.Add(value.Message);
+    }
+
+    [Fact]
+    public async Task A_removal_over_the_cable_says_not_to_unplug()
+    {
+        await Card($"{Ps}/a.chd", "a");
+        var change = await Remover().PlanAsync("mmc", ["ROMS/PS/a.chd"], keepCopy: false, Ct);
+        var messages = new Messages();
+
+        await _changes.ApplyAsync(change.Id, change.Summary, messages, Ct);
+
+        Assert.Equal("Removing a.chd over USB, do not unplug (1 of 1)", messages.Seen[^1]);
+    }
+
+    // Looking once for each file would take as long again as the files times the folder.
+    [Fact]
+    public async Task A_folder_is_looked_at_once_for_all_the_files_removed_from_it()
+    {
+        foreach (var number in Enumerable.Range(1, 5)) await Card($"{Ps}/Game/{number}.chd", "d");
+        var change = await Remover().PlanAsync("mmc", ["ROMS/PS/Game"], keepCopy: false, Ct);
+        var looked = 0;
+        _usb.Before = (operation, path) =>
+        {
+            if (operation == "list" && path.Relative == "ROMS/PS/Game") looked++;
+        };
+
+        await Apply(change);
+
+        // Once that the files are gone, and once that the folder is empty.
+        Assert.Equal(2, looked);
+    }
+
+    [Fact]
+    public async Task A_removal_that_stops_says_what_went()
+    {
+        foreach (var number in Enumerable.Range(1, 3)) await Card($"{Ps}/Game/{number}.chd", "d");
+        _usb.Before = (operation, path) =>
+        {
+            if (operation == "delete" && path.Name == "2.chd")
+                throw new AnbernicException(ErrorKind.Unavailable, "The handheld said no.");
+        };
+        var change = await Remover().PlanAsync("mmc", ["ROMS/PS/Game"], keepCopy: false, Ct);
+
+        var error = await Assert.ThrowsAsync<AnbernicException>(() => Apply(change));
+
+        Assert.Contains(
+            "The handheld said no. Removed: mmc/ROMS/PS/Game/1.chd. Not removed: mmc/ROMS/PS/Game/2.chd, " +
+            "mmc/ROMS/PS/Game/3.chd, mmc/ROMS/PS/Game. ", error.Message);
     }
 
     [Fact]
@@ -231,7 +424,8 @@ public class UsbEditRemoveTests(DashboardFixture dashboard) : IAsyncLifetime
         Assert.Equal($"Refusing to remove {target}: {why}", error.Message);
         if (root != "mmc")
             Assert.Equal(ErrorKind.Refused,
-                (await Assert.ThrowsAsync<AnbernicException>(() => writer.RemoveFileAsync(target, Ct))).Kind);
+                (await Assert.ThrowsAsync<AnbernicException>(
+                    () => writer.RemoveFilesAsync([target], _ => { }, new List<DevicePath>(), Ct))).Kind);
         Assert.Empty(_usb.Log);
     }
 }

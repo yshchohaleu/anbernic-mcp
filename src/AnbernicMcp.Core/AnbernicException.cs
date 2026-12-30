@@ -9,4 +9,7 @@ public sealed class AnbernicException(ErrorKind kind, string message, Exception?
 
     /// <summary>The dashboard's HTTP status, when the error is one it sent.</summary>
     public int? HttpStatus { get; init; }
+
+    /// <summary>A call over the cable has had no answer: what it asked for may still happen.</summary>
+    public bool CableUnanswered { get; init; }
 }

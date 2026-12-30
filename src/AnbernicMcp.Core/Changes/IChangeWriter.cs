@@ -11,6 +11,9 @@ public interface IChangeWriter : IAsyncDisposable
     /// <summary>Whether something was taken on the cable's word because Wi-Fi did not answer.</summary>
     bool WifiMissed { get; }
 
+    /// <summary>Old files whose replacement is in place, and which could not be removed from the card.</summary>
+    IReadOnlyList<DevicePath> Leftovers { get; }
+
     /// <summary>Writes one file, keeping a copy on the PC of what it replaces.</summary>
     Task ReplaceAsync(DevicePath file, byte[] content, CancellationToken ct);
 
@@ -23,7 +26,12 @@ public interface IChangeWriter : IAsyncDisposable
         string changeId, IReadOnlyList<WriteItem> items, Func<CancellationToken, Task> beforeMoving,
         IProgress<TransferProgress>? progress, CancellationToken ct);
 
-    Task RemoveFileAsync(DevicePath file, CancellationToken ct);
+    /// <summary>Removes files of one folder, and then looks, once for all of them, that they are gone.</summary>
+    /// <param name="deleted">Told of each file as soon as it has been asked for.</param>
+    /// <param name="removed">Gets those that are gone, also when the call then fails.</param>
+    Task RemoveFilesAsync(
+        IReadOnlyList<DevicePath> files, Action<DevicePath> deleted, ICollection<DevicePath> removed,
+        CancellationToken ct);
 
     /// <summary>Removes a folder only once it is empty. False when it still holds something.</summary>
     Task<bool> RemoveEmptyFolderAsync(DevicePath folder, CancellationToken ct);

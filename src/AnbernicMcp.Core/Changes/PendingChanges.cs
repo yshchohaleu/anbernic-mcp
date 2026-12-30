@@ -120,7 +120,12 @@ public sealed class PendingChanges(TimeProvider time, IChangeRouter router, ICar
                 var missed = context.NotChecked.Count == 0
                     ? ""
                     : $" Wi-Fi did not answer, so it was not checked {string.Join(" or ", context.NotChecked)}.";
-                return result + (route.OverUsb ? " Done over the USB cable." : " Done over Wi-Fi.") + why + missed;
+                var left = writer.Leftovers.Count == 0
+                    ? ""
+                    : " Old copies that could not be removed are still on the card, and can be deleted by hand: " +
+                      $"{string.Join(", ", writer.Leftovers)}.";
+                return result + (route.OverUsb ? " Done over the USB cable." : " Done over Wi-Fi.") + why + missed +
+                       left;
             }
             catch (AnbernicException e) when (route.OverUsb)
             {

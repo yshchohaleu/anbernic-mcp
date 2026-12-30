@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Runtime.ExceptionServices;
 
@@ -8,11 +9,22 @@ namespace AnbernicMcp.Usb;
 /// failure comes out as an AnbernicException, and giving up as an OperationCanceledException. Each call says what it
 /// is doing, so that one given up is named.
 /// </summary>
-public static class UsbCalls
+/// <remarks>
+/// The library runs every call of the process on one thread. So while a call that was given up has not ended, no
+/// other is made: it would only wait behind that one, and what it asked for would happen later.
+/// </remarks>
+public sealed class UsbCalls
 {
-    public static async Task<T> RunAsync<T>(string what, Func<T> call, TimeSpan allowance, CancellationToken ct)
+    // The calls given up for want of an answer that are still running, with what each was doing.
+    private readonly ConcurrentDictionary<Task, string> _unanswered = new();
+
+    /// <summary>Whether a call is still running that has had no answer.</summary>
+    public bool Busy => !_unanswered.IsEmpty;
+
+    public async Task<T> RunAsync<T>(string what, Func<T> call, TimeSpan allowance, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
+        EnsureFree();
         var work = Task.Run(call, CancellationToken.None);
         try
         {
@@ -22,7 +34,8 @@ public static class UsbCalls
         {
             Abandon(work);
             ct.ThrowIfCancellationRequested();
-            throw Failed($"the handheld did not answer in time while {what}.");
+            Remember(work, what);
+            throw Unanswered($"The USB cable: the handheld did not answer in time while {what}.");
         }
         catch (Exception e) when (e is not OperationCanceledException)
         {
@@ -34,10 +47,11 @@ public static class UsbCalls
     /// Runs a copy the library makes from or into <paramref name="data"/>, which stays open. The copy is given up
     /// after <paramref name="stall"/> with nothing moving, however long it takes in all.
     /// </summary>
-    public static async Task CopyAsync(
+    public async Task CopyAsync(
         string what, Stream data, Action<Stream> copy, IProgress<long>? moved, TimeSpan stall, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
+        EnsureFree();
         var watched = new Watched(data, moved, ct);
         var work = Task.Run(() => copy(watched), CancellationToken.None);
         while (!work.IsCompleted)
@@ -47,8 +61,9 @@ public static class UsbCalls
             {
                 watched.Stop();
                 Abandon(work);
+                Remember(work, what);
                 ct.ThrowIfCancellationRequested();
-                throw Failed($"the copy stopped moving while {what}.");
+                throw Unanswered($"The USB cable: the copy stopped moving while {what}.");
             }
 
             // Cancelling is not waited for here: the library is told when it next moves a piece, and takes a
@@ -73,7 +88,22 @@ public static class UsbCalls
             $"The USB cable: {e.Message}", e);
     }
 
-    private static AnbernicException Failed(string why) => new(ErrorKind.Unavailable, $"The USB cable: {why}");
+    private static AnbernicException Unanswered(string message) =>
+        new(ErrorKind.Unavailable, message) { CableUnanswered = true };
+
+    private void EnsureFree()
+    {
+        if (_unanswered.Values.FirstOrDefault() is { } what)
+            throw Unanswered(
+                $"The USB cable is still busy: no answer yet while {what}. " +
+                "If it stays so, unplug the cable and plug it in again.");
+    }
+
+    private void Remember(Task work, string what)
+    {
+        _unanswered[work] = what;
+        _ = work.ContinueWith(done => _unanswered.TryRemove(done, out _), TaskScheduler.Default);
+    }
 
     // It goes on where nobody waits for it. What it throws then is nobody's business.
     private static void Abandon(Task work) =>

@@ -116,6 +116,39 @@ public class WifiTests(DashboardFixture dashboard) : IAsyncLifetime
         Assert.Equal(2, handheld.Requests);
     }
 
+    // The dashboard can say who is signed in and then stop.
+    [Fact]
+    public async Task A_question_has_seconds_too_and_no_answer_to_it_is_remembered()
+    {
+        var wifi = new WifiCheck(_live, _clock);
+        var asked = 0;
+        async Task<string?> Slow(CancellationToken limit)
+        {
+            asked++;
+            await Task.Delay(TimeSpan.FromSeconds(20), limit);
+            return "too late";
+        }
+
+        var watch = Stopwatch.StartNew();
+
+        Assert.Equal(new Answer(false, null), await wifi.AskAsync(Slow, Ct));
+        Assert.InRange(watch.Elapsed, TimeSpan.Zero, TimeSpan.FromSeconds(10));
+        Assert.Equal(new Answer(false, null), await wifi.AskAsync(Slow, Ct));
+        Assert.Equal(1, asked);
+    }
+
+    [Theory]
+    [InlineData(ErrorKind.Unreachable, false)]
+    [InlineData(ErrorKind.NotFound, true)]
+    public async Task Only_a_lost_connection_counts_as_silence(ErrorKind failure, bool answersAfter)
+    {
+        var wifi = new WifiCheck(_live, _clock);
+
+        await wifi.AskAsync(_ => throw new AnbernicException(failure, "no"), Ct);
+
+        Assert.Equal(answersAfter, await wifi.AnswersAsync(Ct));
+    }
+
     [Fact]
     public async Task Giving_up_is_not_silence()
     {

@@ -45,6 +45,66 @@ internal sealed class ContainerUsb(DashboardFixture dashboard) : IUsbHandheld
     public Func<DevicePath, IReadOnlyList<UsbEntry>, IReadOnlyList<UsbEntry>> Listed { get; set; } =
         (_, entries) => entries;
 
+    /// <summary>Called once an operation is done: throwing is a success reported as a failure.</summary>
+    public Action<string, DevicePath>? After { get; set; }
+
+    /// <summary>An operation the handheld takes, reports as done and does not do.</summary>
+    public Func<string, DevicePath, bool>? Ignores { get; set; }
+
+    /// <summary>
+    /// A call that gets no answer. No other is made after it, and it happens only when <see cref="AnswerAsync"/> is
+    /// called, as one stuck in the library does.
+    /// </summary>
+    public Func<string, DevicePath, bool>? Stuck { get; set; }
+
+    private Func<Task>? _stuck;
+
+    /// <summary>The stuck call is carried out at last.</summary>
+    public async Task AnswerAsync()
+    {
+        var late = _stuck ?? throw new InvalidOperationException("No call is stuck.");
+        _stuck = null;
+        await late();
+    }
+
+    private void EnsureFree()
+    {
+        if (_stuck is not null)
+            throw new AnbernicException(ErrorKind.Unavailable, "The USB cable is still busy.")
+            {
+                CableUnanswered = true,
+            };
+    }
+
+    // The real library refuses a longer one, written as \SD1\folder\name.
+    private static void EnsureFits(DevicePath path)
+    {
+        if (@"\SD1\".Length + path.Relative.Length > 255)
+            throw new AnbernicException(ErrorKind.Unavailable, "The USB cable: path has more than 255 characters");
+    }
+
+    // How a file is renamed or something is deleted.
+    private async Task Change(string operation, DevicePath path, Func<Task> act)
+    {
+        EnsureFree();
+        EnsureFits(path);
+        Before?.Invoke(operation, path);
+        if (Stuck?.Invoke(operation, path) == true)
+        {
+            _stuck = act;
+            throw new AnbernicException(ErrorKind.Unavailable,
+                $"The USB cable: the handheld did not answer in time while asked to {operation} {path}.")
+            {
+                CableUnanswered = true,
+            };
+        }
+
+        if (Ignores?.Invoke(operation, path) == true) return;
+
+        await act();
+        After?.Invoke(operation, path);
+    }
+
     public List<string> Log { get; } = [];
 
     /// <summary>Makes a file or folder on the card one that the handheld does not see.</summary>
@@ -85,6 +145,7 @@ internal sealed class ContainerUsb(DashboardFixture dashboard) : IUsbHandheld
         public async Task DownloadAsync(
             DevicePath file, Stream destination, IProgress<long>? received, CancellationToken ct)
         {
+            usb.EnsureFree();
             var tree = await TreeAsync(file.Root);
             if (Seen(tree, file) is not { IsDirectory: false } there)
                 throw new AnbernicException(ErrorKind.NotFound, $"The USB cable: there is no file {file}.");
@@ -115,6 +176,8 @@ internal sealed class ContainerUsb(DashboardFixture dashboard) : IUsbHandheld
 
         public async Task<IReadOnlyList<UsbEntry>?> ListAsync(DevicePath folder, CancellationToken ct)
         {
+            usb.EnsureFree();
+            EnsureFits(folder);
             usb.Before?.Invoke("list", folder);
             var tree = await TreeAsync(folder.Root);
             var here = Find(tree, folder.Relative);
@@ -134,6 +197,8 @@ internal sealed class ContainerUsb(DashboardFixture dashboard) : IUsbHandheld
 
         public async Task CreateFolderAsync(DevicePath folder, CancellationToken ct)
         {
+            usb.EnsureFree();
+            EnsureFits(folder);
             usb.Before?.Invoke("create", folder);
             var tree = await TreeAsync(folder.Root);
             if (Find(tree, folder.Relative) is not null) throw Refused($"{folder} is already there.");
@@ -145,6 +210,8 @@ internal sealed class ContainerUsb(DashboardFixture dashboard) : IUsbHandheld
         public async Task SendAsync(
             DevicePath file, Stream content, long length, IProgress<long>? sent, CancellationToken ct)
         {
+            usb.EnsureFree();
+            EnsureFits(file);
             var tree = await TreeAsync(file.Root);
             var there = Find(tree, file.Relative);
             if (there is not null && !usb._unseen.Contains($"{file.Root}/{there.Path}"))
@@ -172,49 +239,52 @@ internal sealed class ContainerUsb(DashboardFixture dashboard) : IUsbHandheld
             usb.Log.Add($"send {file}");
         }
 
-        public async Task RenameAsync(DevicePath item, string newName, CancellationToken ct)
-        {
-            usb.Before?.Invoke("rename", item);
-            var tree = await TreeAsync(item.Root);
-            var there = Seen(tree, item) ?? throw Refused($"{item} is not there.");
-            var renamed = item.Parent!.Combine(newName);
-            // The real one overwrites and leaves a ghost. Asking for that is a fault in the server.
-            if (Find(tree, renamed.Relative) is { } taken && taken.Path != there.Path)
-                throw new InvalidOperationException($"Renamed onto {renamed}.");
+        public Task RenameAsync(DevicePath item, string newName, CancellationToken ct) =>
+            usb.Change("rename", item, async () =>
+            {
+                var tree = await TreeAsync(item.Root);
+                var there = Seen(tree, item) ?? throw Refused($"{item} is not there.");
+                var renamed = item.Parent!.Combine(newName);
+                EnsureFits(renamed);
+                // The real one overwrites and leaves a ghost. Asking for that is a fault in the server.
+                if (Find(tree, renamed.Relative) is { } taken && taken.Path != there.Path)
+                    throw new InvalidOperationException($"Renamed onto {renamed}.");
 
-            var folder = there.Path.Contains('/') ? there.Path[..(there.Path.LastIndexOf('/') + 1)] : "";
-            await usb.Run($"mv {Quote($"{Mount(item.Root)}/{there.Path}")} {Quote($"{Mount(item.Root)}/{folder}{newName}")}");
-            usb.Log.Add($"rename {item} {newName}");
-        }
+                var folder = there.Path.Contains('/') ? there.Path[..(there.Path.LastIndexOf('/') + 1)] : "";
+                await usb.Run(
+                    $"mv {Quote($"{Mount(item.Root)}/{there.Path}")} {Quote($"{Mount(item.Root)}/{folder}{newName}")}");
+                usb.Log.Add($"rename {item} {newName}");
+            });
 
-        public async Task DeleteFileAsync(DevicePath file, CancellationToken ct)
-        {
-            usb.Before?.Invoke("delete", file);
-            if (usb.Meanwhile is { } meanwhile) await meanwhile("delete", file);
-            var tree = await TreeAsync(file.Root);
-            if (Seen(tree, file) is not { } there) return;
-            if (there.IsDirectory) throw Refused($"{file} is a folder.");
+        public Task DeleteFileAsync(DevicePath file, CancellationToken ct) =>
+            usb.Change("delete", file, async () =>
+            {
+                if (usb.Meanwhile is { } meanwhile) await meanwhile("delete", file);
+                var tree = await TreeAsync(file.Root);
+                if (Seen(tree, file) is not { } there) return;
+                if (there.IsDirectory) throw Refused($"{file} is a folder.");
 
-            await usb.Run($"rm {Quote($"{Mount(file.Root)}/{there.Path}")}");
-            usb.Log.Add($"delete {file}");
-        }
+                await usb.Run($"rm {Quote($"{Mount(file.Root)}/{there.Path}")}");
+                usb.Log.Add($"delete {file}");
+            });
 
-        public async Task DeleteEmptyFolderAsync(DevicePath folder, CancellationToken ct)
-        {
-            usb.Before?.Invoke("delete", folder);
-            var tree = await TreeAsync(folder.Root);
-            if (Seen(tree, folder) is not { } there) return;
-            if (tree.Any(item => item.Path.StartsWith(there.Path + "/", StringComparison.Ordinal) &&
-                                 !usb._unseen.Contains($"{folder.Root}/{item.Path}")))
-                throw Refused($"{folder} is not empty.");
+        public Task DeleteEmptyFolderAsync(DevicePath folder, CancellationToken ct) =>
+            usb.Change("delete", folder, async () =>
+            {
+                var tree = await TreeAsync(folder.Root);
+                if (Seen(tree, folder) is not { } there) return;
+                if (tree.Any(item => item.Path.StartsWith(there.Path + "/", StringComparison.Ordinal) &&
+                                     !usb._unseen.Contains($"{folder.Root}/{item.Path}")))
+                    throw Refused($"{folder} is not empty.");
 
-            // The real one takes what it does not list along with the folder.
-            await usb.Run($"rm -r {Quote($"{Mount(folder.Root)}/{there.Path}")}");
-            usb.Log.Add($"delete {folder}");
-        }
+                // The real one takes what it does not list along with the folder.
+                await usb.Run($"rm -r {Quote($"{Mount(folder.Root)}/{there.Path}")}");
+                usb.Log.Add($"delete {folder}");
+            });
 
         public async Task DeleteStagingAsync(DevicePath folder, CancellationToken ct)
         {
+            usb.EnsureFree();
             if (folder.Relative != "MUOS/anbernic-staging")
                 throw new InvalidOperationException($"Deleted {folder} with its contents.");
 
