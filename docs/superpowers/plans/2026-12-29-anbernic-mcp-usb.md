@@ -435,17 +435,17 @@ public sealed class DashboardReaders(DashboardClient client) : ICardReaders;
 - `WhyNotUsb` is one of: `the cable does not reach {root}`, `the device on the cable is a {model}, not this handheld`, `the card on the cable is not the one the dashboard shows ({card})`, `USB and Wi-Fi do not show {path} alike`, `{path} is a link`, `the cable could not be used: {message}`.
 - `Registration`: `TryAddSingleton<IUsbHandheld, NoUsb>()`; `ChangeRouter` and `CableReaders` replace `DashboardRoute` and `DashboardReaders`.
 
-- [ ] **Step 1: Write the failing tests.**
+- [x] **Step 1: Write the failing tests.**
   - `Installing_needs_neither_Wi_Fi_nor_the_code`: cores kept, client with no answer; through `InstallPlanner`; the result ends with `Done over the USB cable.` and the not-checked sentence.
   - `Each_rule_sends_it_over_wifi` (theory, asserting the exact `WhyNotUsb`): unplugged (null); `Model = "RG35XX-H"`; `CapacityOffset = 9 MiB`; a `system` path; `OpenFails`.
   - `With_no_answer_the_maker_is_enough`: another `Model` is used; another `Manufacturer` is not.
   - `Pulled_after_planning_says_to_plan_again` (read over USB, nothing written).
   - `Plugged_in_after_planning_needs_no_code` (read over Wi-Fi; ends `Done over the USB cable.`).
   - `A_difference_between_the_two_stops_the_change`: `Listed` changes a size; `ErrorKind.Refused`.
-- [ ] **Step 2: Run** `dotnet test --project tests/AnbernicMcp.DashboardTests --filter-class "*ChangeRouterTests"`. Expected: fails.
-- [ ] **Step 3: Implement** and register.
-- [ ] **Step 4: Run `dotnet test`.** Expected: all pass.
-- [ ] **Step 5: Commit** — `git commit -m "Use the cable when the handheld is on it"`, by path.
+- [x] **Step 2: Run** `dotnet test --project tests/AnbernicMcp.DashboardTests --filter-class "*ChangeRouterTests"`. Expected: fails.
+- [x] **Step 3: Implement** and register.
+- [x] **Step 4: Run `dotnet test`.** Expected: all pass.
+- [x] **Step 5: Commit** — `git commit -m "Use the cable when the handheld is on it"`, by path.
 
 ---
 
