@@ -75,3 +75,14 @@ It was **not reproduced**: 16 edits of dummy files by a throwaway program (the b
 
 - **Receiving:** 55.8 MB in 73 files took 11 to 14 s.
 - **Sending:** not timed. Only small files were sent, and the time an apply takes includes waiting for the person to approve it.
+
+## Replacing a file by setting the old one aside (2026-12-30)
+
+Same handheld and PC, Wi-Fi on. A throwaway program used the server's own cable calls on made-up files under `anbernic-usb-test` on SD1, removed afterwards. One replace was: send the new contents under a part name, rename the old file to a dot name in the same folder, rename the part to the real name, check, delete the old file.
+
+- **44 replaces** of a 16 byte text file (30), a 32 KB made-up save (6), a 4 MB file with a non-English name (5) and a file with a 184 character name (3): **all passed**. After each step every name was listed once with the right size, and the contents read back right. A new connection and Wi-Fi showed the same.
+- **Putting the old file back** by renaming it again: **passed**.
+- **Stopping between the two renames**, then finishing on a new connection: **passed**. Both files were there under their other names.
+- **Renames:** 92, on average 36 ms, the longest 44 ms. No call hung.
+- **A refused rename** (to `a:b.txt`): the library raised `COM Error 0x80004005` from `IPortableDeviceProperties.SetValues` and the file kept its name. So this refusal is reported. The library still throws away a plain "no" from a rename, so what a rename did has to be checked by listing.
+- **The library refuses any path over 255 characters,** counted as `\SD1\folder\name`, before the handheld is asked. A name for the file set aside must be cut to fit, and a file whose path is longer cannot be reached over the cable.
