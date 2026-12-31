@@ -62,6 +62,24 @@ public class HostTests : IAsyncLifetime
     public void The_cable_can_be_turned_off(string? given, bool expected) =>
         Assert.Equal(expected, Settings.FromEnvironment(name => name == "ANBERNIC_USB" ? given : null).UseUsb);
 
+    // Well within the 3 minutes, and the 60 seconds, that programs give a call.
+    [Theory]
+    [InlineData(null, 45)]
+    [InlineData("", 45)]
+    [InlineData("150", 150)]
+    public void How_long_a_call_waits_for_a_copy_can_be_set(string? given, int seconds) => Assert.Equal(
+        TimeSpan.FromSeconds(seconds),
+        Settings.FromEnvironment(name => name == "ANBERNIC_ANSWER_AFTER" ? given : null).AnswerAfter);
+
+    [Theory]
+    [InlineData("0")]
+    [InlineData("-5")]
+    [InlineData("soon")]
+    public void A_wait_that_is_no_number_of_seconds_is_refused(string given) => Assert.Contains(
+        "ANBERNIC_ANSWER_AFTER",
+        Assert.Throws<AnbernicException>(() =>
+            Settings.FromEnvironment(name => name == "ANBERNIC_ANSWER_AFTER" ? given : null)).Message);
+
     // So that Claude does not ask for the code, or for Wi-Fi, before something needs it.
     [Theory]
     [InlineData("unlock", "Not needed while the handheld is on the USB cable: call apply_change first, and ask " +
@@ -100,8 +118,9 @@ public class HostTests : IAsyncLifetime
         var names = (await _client.ListToolsAsync(cancellationToken: Ct)).Select(tool => tool.Name);
 
         Assert.Equal(
-            ["apply_change", "backup_saves", "check_game", "device_status", "list_backups", "list_files",
-             "plan_edit", "plan_install", "plan_remove", "plan_restore", "read_file", "see_screen", "unlock"],
+            ["apply_change", "backup_saves", "check_copy", "check_game", "device_status", "list_backups",
+             "list_files", "plan_edit", "plan_install", "plan_remove", "plan_restore", "read_file", "see_screen",
+             "stop_copy", "unlock"],
             names.Order(StringComparer.Ordinal));
     }
 

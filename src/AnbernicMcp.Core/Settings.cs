@@ -1,6 +1,7 @@
 namespace AnbernicMcp;
 
-public sealed record Settings(Uri Url, string BackupDir, bool UseUsb)
+/// <param name="AnswerAfter">How long a call waits for a copy to end before it answers that the copy goes on.</param>
+public sealed record Settings(Uri Url, string BackupDir, bool UseUsb, TimeSpan AnswerAfter)
 {
     public static Settings FromEnvironment(Func<string, string?> read)
     {
@@ -16,6 +17,12 @@ public sealed record Settings(Uri Url, string BackupDir, bool UseUsb)
 
         var useUsb = !"off".Equals(read("ANBERNIC_USB"), StringComparison.OrdinalIgnoreCase);
 
-        return new Settings(url, backups, useUsb);
+        var wait = 45;
+        if (read("ANBERNIC_ANSWER_AFTER") is { Length: > 0 } seconds &&
+            (!int.TryParse(seconds, out wait) || wait <= 0))
+            throw new AnbernicException(ErrorKind.Invalid,
+                $"ANBERNIC_ANSWER_AFTER '{seconds}' is not a number of seconds. Use one like 45.");
+
+        return new Settings(url, backups, useUsb, TimeSpan.FromSeconds(wait));
     }
 }

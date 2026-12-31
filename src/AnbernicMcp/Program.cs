@@ -27,6 +27,8 @@ builder.Services
     .WithTools<FileTools>()
     .WithTools<ChangeTools>()
     .WithTools<GameTools>()
-    .WithTools<SaveTools>();
+    .WithTools<SaveTools>()
+    .WithTools<CopyTools>()
+    .WithCopyGuard();
 
 await builder.Build().RunAsync();

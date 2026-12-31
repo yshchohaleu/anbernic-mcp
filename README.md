@@ -48,6 +48,7 @@ Environment variables, all optional:
 | `ANBERNIC_URL` | `http://muos.local` | The handheld's address, such as `192.168.1.5` |
 | `ANBERNIC_BACKUP_DIR` | `%USERPROFILE%\AnbernicBackups` on Windows, `~/AnbernicBackups` on Linux | Where copies are kept on the PC |
 | `ANBERNIC_USB` | on, on Windows | `off` uses Wi-Fi only, also with the cable in |
+| `ANBERNIC_ANSWER_AFTER` | `45` | Seconds a call waits for a copy before it answers that the copy goes on (see Long copies) |
 
 To set one, register with `-e`, here on Windows (on Linux, use the program path shown above):
 
@@ -72,6 +73,17 @@ handheld, Claude shows the plan before applying it. Over Wi-Fi it first asks for
 | `plan_remove` | Prepare removing files or folders from a card, and show every one |
 | `backup_saves`, `list_backups` | Copy saves to the PC |
 | `apply_change` | Carry out a planned change |
+| `check_copy`, `stop_copy` | See how a long copy is doing, or stop it |
+
+### Long copies
+
+The program that runs the server gives a call only so long (the Claude desktop app, 3 minutes), then cancels it and
+restarts the server, and either would cut a copy off. So `apply_change` and `backup_saves` answer after 45 seconds even
+when the copy is not finished. It goes on, and Claude asks `check_copy` until it has ended. Until then:
+
+- Whatever else would go to the handheld is refused at once, except screenshots and `unlock`, which go over Wi-Fi.
+- Keep the program open: quitting it stops the server, and the copy with it.
+- To stop a copy, ask Claude to (`stop_copy`). Do not unplug the cable.
 
 ### Over the USB cable
 

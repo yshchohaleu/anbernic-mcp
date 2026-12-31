@@ -1,4 +1,5 @@
 using System.ComponentModel;
+using AnbernicMcp.Changes;
 using AnbernicMcp.Saves;
 using ModelContextProtocol;
 using ModelContextProtocol.Server;
@@ -6,16 +7,20 @@ using ModelContextProtocol.Server;
 namespace AnbernicMcp.Tools;
 
 [McpServerToolType]
-internal sealed class SaveTools(SaveBackups saves)
+internal sealed class SaveTools(SaveBackups saves, Copies copies)
 {
     [McpServerTool(Name = "backup_saves", Destructive = false)]
     [Description("Copies the handheld's saves and save states to a new dated folder on this PC. Changes " +
-                 "nothing on the handheld. Ports that save inside their own folder are not included.")]
+                 "nothing on the handheld. Ports that save inside their own folder are not included. A long copy " +
+                 "goes on after this answers: then call check_copy until it says how it ended.")]
     public Task<string> BackupSaves(
         IProgress<ProgressNotificationValue> progress,
-        CancellationToken cancellationToken) => ToolRunner.RunAsync(async () =>
+        CancellationToken cancellationToken) => ToolRunner.RunAsync(() => copies.RunAsync(
+            Copies.NewId(), BackupAsync, new ChangeTools.Forward(progress), cancellationToken));
+
+    private async Task<string> BackupAsync(IProgress<TransferProgress> progress, CancellationToken stop)
     {
-        var backup = await saves.CreateAsync(new ChangeTools.Forward(progress), cancellationToken);
+        var backup = await saves.CreateAsync(progress, stop);
         return ToolRunner.ToJson(new
         {
             backup.Name,
@@ -28,7 +33,7 @@ internal sealed class SaveTools(SaveBackups saves)
                 false => null,
             },
         });
-    });
+    }
 
     [McpServerTool(Name = "list_backups", ReadOnly = true)]
     [Description("Lists the save backups on this PC, newest first.")]

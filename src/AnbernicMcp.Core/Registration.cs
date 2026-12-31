@@ -32,6 +32,7 @@ public static class Registration
         .AddSingleton<ICardReaders, CableReaders>()
         .AddSingleton<IChangeRouter, ChangeRouter>()
         .AddSingleton<PendingChanges>()
+        .AddSingleton(services => new Copies(services.GetRequiredService<TimeProvider>(), settings.AnswerAfter))
         .AddSingleton(services => new BackupStore(settings.BackupDir, services.GetRequiredService<TimeProvider>()))
         .AddSingleton<DeviceWriter>()
         .AddSingleton<EditPlanner>()

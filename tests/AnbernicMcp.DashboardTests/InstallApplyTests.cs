@@ -229,6 +229,29 @@ public class InstallApplyTests(DashboardFixture dashboard) : IAsyncLifetime
         Assert.Null(await _client.BrowseAsync(DevicePath.Of("sdcard", "MUOS/anbernic-staging"), Ct));
     }
 
+    // What the writer and the reader need must last as long as the copy, not as long as the call.
+    [Fact]
+    public async Task An_install_goes_on_after_its_call_has_answered()
+    {
+        var server = ServerFor(_client);
+        var change = await PlanTwoDiscs(server);
+        var copies = new Copies(TimeProvider.System, TimeSpan.Zero);
+
+        var said = await copies.RunAsync(change.Id,
+            (progress, stop) => server.Changes.ApplyAsync(change.Id, change.Summary, progress, stop), null, Ct);
+        Assert.StartsWith("Not finished", said);
+
+        while (said.StartsWith("Not finished", StringComparison.Ordinal))
+        {
+            await Task.Delay(100, Ct);
+            said = await copies.CheckAsync(change.Id, null, Ct);
+        }
+
+        Assert.StartsWith("Installed Crash", said);
+        Assert.Equal("second disc", await OnCard("d2.chd"));
+        Assert.Null(await Staging());
+    }
+
     [Fact]
     public async Task Cancelling_once_files_are_moving_does_not_stop_half_way()
     {
