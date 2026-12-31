@@ -76,6 +76,17 @@ public class CreateFolderTests(DashboardFixture dashboard) : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Plans_and_makes_one_in_the_config_folder()
+    {
+        var change = await Plan("share/info/config/My Core", "system");
+
+        await Apply(change);
+
+        Assert.Equal("Create folder system/share/info/config/My Core", change.Summary);
+        Assert.True(await IsFolder("/opt/muos/share/info/config/My Core"));
+    }
+
+    [Fact]
     public async Task Keeps_the_spelling_the_card_has()
     {
         await dashboard.ExecAsync("mkdir -p /mnt/mmc/ROMS/PS");
