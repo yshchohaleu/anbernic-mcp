@@ -205,6 +205,30 @@ public class CreateFolderTests(DashboardFixture dashboard) : IAsyncLifetime
         Assert.False(await IsFolder(Made));
     }
 
+    // stop_copy cancels the change, and then says that nothing on the handheld was changed.
+    [Fact]
+    public async Task Giving_up_once_the_folder_is_asked_for_does_not_stop_it()
+    {
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(Ct);
+        var asked = false;
+        using var client = new DashboardClient(dashboard.BaseUrl, new InterferingHandler(request =>
+        {
+            // The look that follows the request to make it.
+            if (asked) stop.Cancel();
+            asked |= request.RequestUri!.AbsolutePath.Contains("/mkdir/");
+            return Task.CompletedTask;
+        }));
+        await client.UnlockAsync(await dashboard.CurrentCodeAsync(), Ct);
+        Build(client);
+        var change = await Plan("ROMS/PS/Homebrew");
+
+        var result = await _changes.ApplyAsync(change.Id, change.Summary, null, stop.Token);
+
+        Assert.True(stop.IsCancellationRequested);
+        Assert.StartsWith("Created mmc/ROMS/PS/Homebrew.", result);
+        Assert.True(await IsFolder(Made));
+    }
+
     [Fact]
     public async Task Over_the_cable_it_needs_no_code()
     {

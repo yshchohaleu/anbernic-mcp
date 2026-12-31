@@ -34,7 +34,9 @@ public sealed class FolderPlanner(ICardReaders readers, Menus menus, PendingChan
             },
             apply: async (context, token) =>
             {
-                await context.Writer.CreateFolderAsync(folder, token);
+                // Once it is asked for, giving up could not be told from nothing having happened.
+                token.ThrowIfCancellationRequested();
+                await context.Writer.CreateFolderAsync(folder, CancellationToken.None);
                 return $"Created {folder}.";
             },
             ct: ct);
