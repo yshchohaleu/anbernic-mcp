@@ -131,6 +131,10 @@ Claude --MCP/stdio--> AnbernicMcp --HTTP--> dashboard on the handheld
 | `plan_remove(root, paths, keep_copy?)` | No | No | Prepares removing files or folders, see [the removal design](2026-12-28-anbernic-mcp-removal-design.md) |
 | `plan_create_folder(root, path)` | No | No | Prepares making an empty folder, see [the folder design](2026-12-31-anbernic-mcp-create-folder-design.md) |
 | `apply_change(change_id, summary)` | **Yes** | Yes | Carries out one planned change |
+| `check_copy(id)` | No | No | How a copy that outlasted its call is doing, or how it ended |
+| `stop_copy(id)` | No | No | Stops such a copy, unless its files are already being put in place |
+
+`apply_change` and `backup_saves` answer after `ANBERNIC_ANSWER_AFTER` seconds (45) even when the copy is not finished, and it goes on in the server. Programs give a call only so long (the Claude desktop app, 3 minutes), then cancel it and restart the server, and either would cut a copy off. Until the copy ends, the server refuses whatever would go to the handheld, except screenshots and `unlock`, which go over Wi-Fi.
 
 Roots are the dashboard's: `mmc` (SD1), `sdcard` (SD2), `usb`, `system` (`/opt/muos`), `boot`.
 
