@@ -44,6 +44,16 @@ public sealed class DeviceWriter(DashboardClient client, BackupStore backups) : 
     // The one instance serves every change: there is nothing to close after one.
     public ValueTask DisposeAsync() => ValueTask.CompletedTask;
 
+    public async Task CreateFolderAsync(DevicePath folder, CancellationToken ct)
+    {
+        await client.CreateFolderAsync(folder, ct);
+        if (await _dashboard.FindAsync(folder, ct) is not { IsDirectory: true })
+            throw NotCreated(folder);
+    }
+
+    internal static AnbernicException NotCreated(DevicePath folder) =>
+        new(ErrorKind.Unavailable, $"The handheld did not create {folder}.");
+
     public async Task ReplaceAsync(DevicePath file, byte[] content, CancellationToken ct)
     {
         try

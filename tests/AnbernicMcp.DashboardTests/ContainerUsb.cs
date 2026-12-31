@@ -233,6 +233,7 @@ internal sealed class ContainerUsb(DashboardFixture dashboard) : IUsbHandheld
             usb.Before?.Invoke("create", folder);
             var tree = await TreeAsync(folder.Root);
             if (Find(tree, folder.Relative) is not null) throw Refused($"{folder} is already there.");
+            if (usb.Ignores?.Invoke("create", folder) == true) return;
 
             await usb.Run($"mkdir {Quote(Target(tree, folder))}");
             usb.Log.Add($"create {folder}");

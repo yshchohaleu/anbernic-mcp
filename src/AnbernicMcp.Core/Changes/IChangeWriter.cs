@@ -14,6 +14,12 @@ public interface IChangeWriter : IAsyncDisposable
     /// <summary>Old files whose replacement is in place, and which could not be removed from the card.</summary>
     IReadOnlyList<DevicePath> Leftovers { get; }
 
+    /// <summary>
+    /// Makes a folder, with the ones missing above it, and then looks that it is there. Throws when it was there
+    /// already.
+    /// </summary>
+    Task CreateFolderAsync(DevicePath folder, CancellationToken ct);
+
     /// <summary>Writes one file, keeping a copy on the PC of what it replaces.</summary>
     Task ReplaceAsync(DevicePath file, byte[] content, CancellationToken ct);
 

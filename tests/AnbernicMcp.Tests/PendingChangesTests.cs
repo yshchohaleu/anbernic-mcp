@@ -45,6 +45,8 @@ public class PendingChangesTests
             ? throw new AnbernicException(ErrorKind.NeedsUnlock, "locked")
             : Task.CompletedTask;
 
+        public Task CreateFolderAsync(DevicePath folder, CancellationToken ct) => throw new NotSupportedException();
+
         public Task ReplaceAsync(DevicePath file, byte[] content, CancellationToken ct) =>
             throw new NotSupportedException();
 

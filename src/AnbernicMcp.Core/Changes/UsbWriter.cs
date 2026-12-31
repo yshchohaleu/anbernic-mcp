@@ -49,6 +49,35 @@ public sealed class UsbWriter(IUsbCards cards, WifiCheck wifi, DashboardClient c
 
     public IReadOnlyList<DevicePath> Leftovers => _leftovers;
 
+    public async Task CreateFolderAsync(DevicePath folder, CancellationToken ct)
+    {
+        EnsureReachable(folder);
+        var made = new List<DevicePath>();
+        try
+        {
+            await MakeAsync(folder, made, ct);
+            if (await ListedAsync(folder, ct) is not { IsDirectory: true }) throw DeviceWriter.NotCreated(folder);
+        }
+        catch (AnbernicException e) when (e.CableUnanswered)
+        {
+            // A call with no answer may still be made.
+            throw new AnbernicException(e.Kind, $"{e.Message} It is not known whether {folder} was created.", e)
+            {
+                CableUnanswered = true,
+            };
+        }
+        catch (Exception e) when (e is AnbernicException or IOException or UnauthorizedAccessException)
+        {
+            await TryUndoAsync([], made);
+            throw DeviceWriter.Untouched(e);
+        }
+        catch (OperationCanceledException)
+        {
+            await TryUndoAsync([], made);
+            throw;
+        }
+    }
+
     public async Task ReplaceAsync(DevicePath file, byte[] content, CancellationToken ct)
     {
         EnsureReachable(file);

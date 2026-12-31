@@ -96,6 +96,30 @@ public sealed partial class DashboardClient
         await SendWithinAsync(request, MoveTimeout, ct);
     }
 
+    /// <summary>Makes a folder, with the ones missing above it.</summary>
+    public async Task CreateFolderAsync(DevicePath folder, CancellationToken ct)
+    {
+        folder.EnsureWritable();
+
+        using var request = new HttpRequestMessage(HttpMethod.Post, Url("mkdir", folder))
+        {
+            Content = new ByteArrayContent([]),
+        };
+        AddSystemHeader(request, folder);
+        try
+        {
+            await SendWithinAsync(request, MoveTimeout, ct);
+        }
+        catch (AnbernicException e) when (e.HttpStatus == 409)
+        {
+            // What the dashboard says of this calls it busy.
+            throw new AnbernicException(ErrorKind.Refused, $"{folder} is already on the handheld.", e)
+            {
+                HttpStatus = 409,
+            };
+        }
+    }
+
     /// <summary>Removes the server's own staging folder and what is in it, without asking.</summary>
     public async Task RemoveStagingAsync(DevicePath folder, CancellationToken ct)
     {
