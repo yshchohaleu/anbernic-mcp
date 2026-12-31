@@ -35,6 +35,7 @@ public static class Registration
         .AddSingleton(services => new BackupStore(settings.BackupDir, services.GetRequiredService<TimeProvider>()))
         .AddSingleton<DeviceWriter>()
         .AddSingleton<EditPlanner>()
+        .AddSingleton<FolderPlanner>()
         .AddSingleton<Catalogues>()
         .AddSingleton<BiosInspector>()
         .AddSingleton(_ => new PortCatalogue())

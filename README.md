@@ -70,6 +70,7 @@ handheld, Claude shows the plan before applying it. Over Wi-Fi it first asks for
 | `check_game` | System, BIOS and PortMaster information for a game |
 | `plan_install`, `plan_edit`, `plan_restore` | Prepare a change and show it |
 | `plan_remove` | Prepare removing files or folders from a card, and show every one |
+| `plan_create_folder` | Prepare making an empty folder |
 | `backup_saves`, `list_backups` | Copy saves to the PC |
 | `apply_change` | Carry out a planned change |
 

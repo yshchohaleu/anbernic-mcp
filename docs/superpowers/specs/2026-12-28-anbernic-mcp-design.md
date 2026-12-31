@@ -129,6 +129,7 @@ Claude --MCP/stdio--> AnbernicMcp --HTTP--> dashboard on the handheld
 | `list_backups` | No | No | Lists backups |
 | `plan_restore(backup, only?)` | No | No | Prepares a restore |
 | `plan_remove(root, paths, keep_copy?)` | No | No | Prepares removing files or folders, see [the removal design](2026-12-28-anbernic-mcp-removal-design.md) |
+| `plan_create_folder(root, path)` | No | No | Prepares making an empty folder, see [the folder design](2026-12-31-anbernic-mcp-create-folder-design.md) |
 | `apply_change(change_id, summary)` | **Yes** | Yes | Carries out one planned change |
 
 Roots are the dashboard's: `mmc` (SD1), `sdcard` (SD2), `usb`, `system` (`/opt/muos`), `boot`.
@@ -283,6 +284,7 @@ Each message says what to do next: handheld unreachable (asleep, Wi-Fi or dashbo
 | `GET .../{root}/download/{path}` (ranges work) | Read, back up, hash |
 | `PUT .../{root}/upload/{path}` | Write. Creates folders. 409 if another upload is running, 507 if out of space. |
 | `POST .../{root}/move/{path}`, `DELETE .../{root}/remove/{path}` | Leave staging, clean it up |
+| `POST .../{root}/mkdir/{path}` | Make a folder and the ones above it. 409 if it is there. |
 | `GET /state/status.json`, `/state/detail.json` | Status, refreshed every 5 seconds |
 | `POST /api/screen`, `GET /api/screen`, `GET /api/screen/image` | New screenshot, at most one per 10 seconds |
 | `GET /api/screen/live` | A current frame, or "hidden", when Remote View is Live |

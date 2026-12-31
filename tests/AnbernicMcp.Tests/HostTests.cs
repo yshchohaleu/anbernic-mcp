@@ -101,7 +101,8 @@ public class HostTests : IAsyncLifetime
 
         Assert.Equal(
             ["apply_change", "backup_saves", "check_game", "device_status", "list_backups", "list_files",
-             "plan_edit", "plan_install", "plan_remove", "plan_restore", "read_file", "see_screen", "unlock"],
+             "plan_create_folder", "plan_edit", "plan_install", "plan_remove", "plan_restore", "read_file",
+             "see_screen", "unlock"],
             names.Order(StringComparer.Ordinal));
     }
 

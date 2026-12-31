@@ -43,7 +43,7 @@ public sealed class InstallPlanner(
 
     public async Task<PlannedChange> PlanAsync(InstallRequest request, CancellationToken ct)
     {
-        CheckName(request.Title, "title");
+        CardName.Check(request.Title, "title");
         if (request.Title.Length > MaxTitle)
             throw Invalid($"The title is over {MaxTitle} characters. Shorten it.");
 
@@ -60,7 +60,7 @@ public sealed class InstallPlanner(
         foreach (var source in sources)
         {
             var name = source.Name;
-            CheckName(name, "file name");
+            CardName.Check(name, "file name");
             var stage = Path.GetExtension(name).ToLowerInvariant() switch
             {
                 ".cue" or ".gdi" => CopyStage.Index,
@@ -410,15 +410,6 @@ public sealed class InstallPlanner(
     }
 
     private static string Count(int count, string thing) => $"{count} {thing}{(count == 1 ? "" : "s")}";
-
-    /// <summary>Refuses what the card's file system cannot hold, or would hide.</summary>
-    private static void CheckName(string name, string what)
-    {
-        if (name.Length == 0 || Encoding.UTF8.GetByteCount(name) > 255 || name.IndexOfAny(['\\', '/', ':', '*', '?', '"', '<', '>', '|']) >= 0 ||
-            name.Any(char.IsControl) || name.StartsWith('.') || name.EndsWith('.') || name.EndsWith(' '))
-            throw Invalid($"The {what} '{PendingChanges.Clamp(name)}' cannot be used on the card. It may not be " +
-                          "empty or very long, start with a dot, end with a dot or space, or contain \\ / : * ? \" < > |.");
-    }
 
     private static AnbernicException Changed(string what) => new(ErrorKind.Refused,
         $"{what} has changed since the install was planned. Plan it again.");

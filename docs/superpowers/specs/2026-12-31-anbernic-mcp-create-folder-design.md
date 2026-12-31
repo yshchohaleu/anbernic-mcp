@@ -1,6 +1,6 @@
 # Creating folders on the handheld: design
 
-Date: 2026-12-31. Status: approved 2026-12-31.
+Date: 2026-12-31. Status: approved 2026-12-31. Built; not yet tried on the handheld.
 
 Adds to [the main design](2026-12-28-anbernic-mcp-design.md).
 

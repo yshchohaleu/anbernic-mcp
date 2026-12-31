@@ -9,7 +9,7 @@ namespace AnbernicMcp.Tools;
 
 [McpServerToolType]
 internal sealed class FileTools(
-    ICardReaders readers, FileReader reader, EditPlanner editor, RemovalPlanner remover)
+    ICardReaders readers, FileReader reader, EditPlanner editor, FolderPlanner folders, RemovalPlanner remover)
 {
     private const int MaxItems = 500;
 
@@ -76,6 +76,15 @@ internal sealed class FileTools(
         [Description("Exact text to find and what to put there, applied in order.")] Replacement[] replacements,
         CancellationToken cancellationToken) => ToolRunner.RunAsync(async () =>
             ToolRunner.Planned(await editor.PlanAsync(DevicePath.Of(root, path), replacements, cancellationToken)));
+
+    [McpServerTool(Name = "plan_create_folder", ReadOnly = true)]
+    [Description("Prepares making an empty folder, with any folders missing above it. Nothing is made until " +
+                 "apply_change. Not needed before plan_install or plan_edit, which make the folders their files need.")]
+    public Task<string> PlanCreateFolder(
+        [Description("mmc (SD1), sdcard (SD2), usb or system.")] string root,
+        [Description("The folder below the root, such as ROMS/PS/Homebrew.")] string path,
+        CancellationToken cancellationToken) => ToolRunner.RunAsync(async () =>
+            ToolRunner.Planned(await folders.PlanAsync(root, path, cancellationToken)));
 
     [McpServerTool(Name = "plan_remove", ReadOnly = true)]
     [Description("Prepares removing files or folders from a card and shows everything that would go. Nothing is " +
