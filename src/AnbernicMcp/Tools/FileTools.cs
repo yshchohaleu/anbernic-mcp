@@ -1,15 +1,18 @@
 using System.ComponentModel;
+using AnbernicMcp.Changes;
 using AnbernicMcp.Device;
 using AnbernicMcp.Files;
 using AnbernicMcp.Reading;
 using AnbernicMcp.Removal;
+using ModelContextProtocol;
 using ModelContextProtocol.Server;
 
 namespace AnbernicMcp.Tools;
 
 [McpServerToolType]
 internal sealed class FileTools(
-    ICardReaders readers, FileReader reader, EditPlanner editor, FolderPlanner folders, RemovalPlanner remover)
+    ICardReaders readers, FileReader reader, FileCopier copier, Copies copies, EditPlanner editor,
+    FolderPlanner folders, RemovalPlanner remover)
 {
     private const int MaxItems = 500;
 
@@ -49,9 +52,10 @@ internal sealed class FileTools(
     });
 
     [McpServerTool(Name = "read_file", ReadOnly = true)]
-    [Description("Reads a text file or the end of a log from the handheld, at most 100 KB. Passwords and " +
-                 "tokens are shown as ********. Give tail_lines to read the last lines of a log. mmc and sdcard " +
-                 "are read over the USB cable when the handheld is on it; system, boot and usb need Wi-Fi.")]
+    [Description("Reads a text file or the end of a log from the handheld, at most 100 KB. Give " +
+                 "tail_lines to read the last lines of a log. For a larger file, or one that is not text, use " +
+                 "copy_file. mmc and sdcard are read over the USB cable when the handheld is on it; system, boot " +
+                 "and usb need Wi-Fi.")]
     public Task<string> ReadFile(
         [Description("mmc (SD1), sdcard (SD2), usb, system or boot.")] string root,
         [Description("The file below the root.")] string path,
@@ -65,6 +69,24 @@ internal sealed class FileTools(
             : "";
         return $"{file} ({content.TotalBytes} bytes{note})\n\n{content.Text}";
     });
+
+    [McpServerTool(Name = "copy_file", Destructive = false)]
+    [Description("Copies one file of any size and kind from the handheld to this PC, as it is. Changes nothing on " +
+                 "the handheld, and never replaces a file on the PC. mmc and sdcard are read over the USB cable " +
+                 "when the handheld is on it; system, boot and usb need Wi-Fi. A long copy goes on after this " +
+                 "answers: then call check_copy until it says how it ended.")]
+    public Task<string> CopyFile(
+        [Description("mmc (SD1), sdcard (SD2), usb, system or boot.")] string root,
+        [Description("The file below the root, such as ROMS/PS/Game.chd.")] string path,
+        IProgress<ProgressNotificationValue> progress,
+        [Description("Full path of the folder on this PC to copy it into, made when missing. Without it, a new " +
+                     "dated folder among the backups.")]
+        string? folder = null,
+        CancellationToken cancellationToken = default) => ToolRunner.RunAsync(() => copies.RunAsync(
+            Copies.NewId(),
+            async (report, stop) => ToolRunner.ToJson(
+                await copier.CopyAsync(DevicePath.Of(root, path), folder, report, stop)),
+            new ChangeTools.Forward(progress), cancellationToken));
 
     [McpServerTool(Name = "plan_edit", ReadOnly = true)]
     [Description("Prepares a change to a text file and shows the diff. Nothing is written until apply_change. " +

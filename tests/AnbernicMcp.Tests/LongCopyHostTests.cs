@@ -72,6 +72,13 @@ public class LongCopyHostTests : IAsyncLifetime
         Assert.False(stopped.Failed, stopped.Text);
         Assert.StartsWith("Stopped", stopped.Text);
 
+        // A file copied to the PC goes on in the same way.
+        var file = await Call("copy_file", new() { ["root"] = "mmc", ["path"] = "ROMS/PS/Game.bin" });
+        Assert.False(file.Failed, file.Text);
+        Assert.StartsWith("Not finished", file.Text);
+        id = Regex.Match(file.Text, "check_copy with id ([0-9a-f]+)").Groups[1].Value;
+        Assert.StartsWith("Stopped", (await Call("stop_copy", new() { ["id"] = id })).Text);
+
         // Open again: with nothing listening, the handheld is now simply unreachable.
         _silent.Stop();
         Assert.Contains("ANBERNIC_URL", (await Call("list_files", new() { ["root"] = "mmc" })).Text);

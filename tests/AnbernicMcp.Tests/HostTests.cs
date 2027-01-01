@@ -86,6 +86,7 @@ public class HostTests : IAsyncLifetime
                           "for the code only when it says the handheld is locked.")]
     [InlineData("list_files", "system, boot and usb need Wi-Fi")]
     [InlineData("read_file", "system, boot and usb need Wi-Fi")]
+    [InlineData("copy_file", "system, boot and usb need Wi-Fi")]
     [InlineData("device_status", "what is running need Wi-Fi")]
     public async Task Tools_say_when_the_cable_is_enough(string name, string said)
     {
@@ -118,8 +119,8 @@ public class HostTests : IAsyncLifetime
         var names = (await _client.ListToolsAsync(cancellationToken: Ct)).Select(tool => tool.Name);
 
         Assert.Equal(
-            ["apply_change", "backup_saves", "check_copy", "check_game", "device_status", "list_backups",
-             "list_files", "plan_create_folder", "plan_edit", "plan_install", "plan_remove", "plan_restore",
+            ["apply_change", "backup_saves", "check_copy", "check_game", "copy_file", "device_status",
+             "list_backups", "list_files", "plan_create_folder", "plan_edit", "plan_install", "plan_remove", "plan_restore",
              "read_file", "see_screen", "stop_copy", "unlock"],
             names.Order(StringComparer.Ordinal));
     }

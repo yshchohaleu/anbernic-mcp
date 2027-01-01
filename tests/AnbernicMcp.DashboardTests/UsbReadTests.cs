@@ -170,17 +170,6 @@ public class UsbReadTests(DashboardFixture dashboard) : IAsyncLifetime
     }
 
     [Fact]
-    public async Task A_secret_is_masked()
-    {
-        await Card("/mnt/mmc/MUOS/pickles/settings/net.ini", "ssid = home\npassword = hunter2\n");
-
-        var read = await new FileReader(new Readers(() => Cable()))
-            .ReadAsync(DevicePath.Of("mmc", "MUOS/pickles/settings/net.ini"), null, Ct);
-
-        Assert.Equal("ssid = home\npassword = ********\n", read.Text);
-    }
-
-    [Fact]
     public async Task The_end_of_a_log_is_read()
     {
         var log = await LongLog();

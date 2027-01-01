@@ -27,6 +27,7 @@ public static class Registration
         .AddSingleton<DeviceOverviews>()
         .AddSingleton<ScreenCapture>()
         .AddSingleton<FileReader>()
+        .AddSingleton<FileCopier>()
         .AddUsb()
         .AddSingleton<Cable>()
         .AddSingleton<ICardReaders, CableReaders>()

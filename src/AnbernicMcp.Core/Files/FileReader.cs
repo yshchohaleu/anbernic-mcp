@@ -6,7 +6,7 @@ namespace AnbernicMcp.Files;
 
 public sealed record TextFile(string Text, long TotalBytes, bool Truncated);
 
-/// <summary>Reads text files and log tails from the handheld, with secrets hidden.</summary>
+/// <summary>Reads text files and log tails from the handheld.</summary>
 public sealed class FileReader(ICardReaders readers)
 {
     public const int MaxBytes = 102400;
@@ -33,12 +33,12 @@ public sealed class FileReader(ICardReaders readers)
         var text = Encoding.UTF8.GetString(bytes).TrimStart('\uFEFF');
         if (tailLines is { } wanted)
         {
-            // A window that starts inside a line may start inside a secret, past the key that would mask it.
+            // The window may start inside a line, and what is left of that one is not shown as a line.
             if (truncated) text = text[(text.IndexOf('\n') is var end and >= 0 ? end + 1 : text.Length)..];
             text = LastLines(text, wanted);
         }
 
-        return new TextFile(SecretMask.Mask(text), entry.Bytes, truncated);
+        return new TextFile(text, entry.Bytes, truncated);
     }
 
     private static string LastLines(string text, int count)

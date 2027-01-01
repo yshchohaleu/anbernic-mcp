@@ -122,6 +122,7 @@ Claude --MCP/stdio--> AnbernicMcp --HTTP--> dashboard on the handheld
 | `see_screen` | No | Yes | Requests a new screenshot and returns it |
 | `list_files(root, path)` | No | No | Folder listing with sizes, dates and free space |
 | `read_file(root, path, tail_lines?)` | No | No | Text files and log tails, at most 100 KB |
+| `copy_file(root, path, folder?)` | No (writes to the PC) | No | Copies one file of any size and kind to a named or dated folder, never over a file that is there |
 | `check_game(title, system?)` | No | No | Device facts, matching system and BIOS status, matching ports |
 | `plan_install(system, title, files, card?, folder?, overwrite?, bios_files?)` | No | No | Builds the copy list and playlist, reports BIOS |
 | `plan_edit(root, path, replacements)` | No | No | Shows a diff for a text file |
@@ -134,7 +135,7 @@ Claude --MCP/stdio--> AnbernicMcp --HTTP--> dashboard on the handheld
 | `check_copy(id)` | No | No | How a copy that outlasted its call is doing, or how it ended |
 | `stop_copy(id)` | No | No | Stops such a copy, unless its files are already being put in place |
 
-`apply_change` and `backup_saves` answer after `ANBERNIC_ANSWER_AFTER` seconds (45) even when the copy is not finished, and it goes on in the server. Programs give a call only so long (the Claude desktop app, 3 minutes), then cancel it and restart the server, and either would cut a copy off. Until the copy ends, the server refuses whatever would go to the handheld, except screenshots and `unlock`, which go over Wi-Fi.
+`apply_change`, `backup_saves` and `copy_file` answer after `ANBERNIC_ANSWER_AFTER` seconds (45) even when the copy is not finished, and it goes on in the server. Programs give a call only so long (the Claude desktop app, 3 minutes), then cancel it and restart the server, and either would cut a copy off. Until the copy ends, the server refuses whatever would go to the handheld, except screenshots and `unlock`, which go over Wi-Fi.
 
 Roots are the dashboard's: `mmc` (SD1), `sdcard` (SD2), `usb`, `system` (`/opt/muos`), `boot`.
 
@@ -161,7 +162,7 @@ These rules cover stage 2 pushes too.
 
 ### Editing files
 
-Edits are exact text replacements, not whole new files. A replacement with empty "find" text on a file that does not exist creates it, for per-game override files. Values of keys containing `password`, `token` or `secret` are masked in `read_file` and in diffs, and a replacement cannot touch a masked value.
+Edits are exact text replacements, not whole new files. A replacement with empty "find" text on a file that does not exist creates it, for per-game override files. Values of keys containing `password`, `token` or `secret` are masked in diffs, not in `read_file`, and a replacement cannot touch a masked value.
 
 ### Saves
 
@@ -341,7 +342,7 @@ Stage 1:
 - Installs that overwrite also keep the old file on the PC.
 - `apply_change` re-checks files on both sides.
 - `plan_install` can copy BIOS files from the PC.
-- Edits are replacements, with passwords and tokens masked.
+- Edits are replacements, with passwords and tokens masked in the diff.
 - Edits and restores need the handheld to be in its menus, not merely out of a game.
 - Restore never deletes, and backups are never pruned.
 - Two projects, .NET 10.

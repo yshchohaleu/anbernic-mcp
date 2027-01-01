@@ -67,7 +67,8 @@ handheld, Claude shows the plan before applying it. Over Wi-Fi it first asks for
 | `device_status` | Battery, storage, what is running, where saves and BIOS files are |
 | `unlock` | Trades the on-screen code for a session |
 | `see_screen` | A screenshot |
-| `list_files`, `read_file` | Look at folders, text files and logs (passwords are hidden) |
+| `list_files`, `read_file` | Look at folders, and at text files and logs up to 100 KB |
+| `copy_file` | Copy one file of any size and kind to the PC |
 | `check_game` | System, BIOS and PortMaster information for a game |
 | `plan_install`, `plan_edit`, `plan_restore` | Prepare a change and show it |
 | `plan_remove` | Prepare removing files or folders from a card, and show every one |
@@ -79,8 +80,8 @@ handheld, Claude shows the plan before applying it. Over Wi-Fi it first asks for
 ### Long copies
 
 The program that runs the server gives a call only so long (the Claude desktop app, 3 minutes), then cancels it and
-restarts the server, and either would cut a copy off. So `apply_change` and `backup_saves` answer after 45 seconds even
-when the copy is not finished. It goes on, and Claude asks `check_copy` until it has ended. Until then:
+restarts the server, and either would cut a copy off. So `apply_change`, `backup_saves` and `copy_file` answer after 45
+seconds even when the copy is not finished. It goes on, and Claude asks `check_copy` until it has ended. Until then:
 
 - Whatever else would go to the handheld is refused at once, except screenshots and `unlock`, which go over Wi-Fi.
 - Keep the program open: quitting it stops the server, and the copy with it.
@@ -122,6 +123,8 @@ Under `ANBERNIC_BACKUP_DIR`:
 - `replaced/<date-time>/` holds every file that a change overwrote.
 - `removed/<date-time>/` holds the copies made for a removal. A copy that did not finish is deleted. If a removal
   stops after copying and changes nothing, its copies stay and the message names the folder.
+
+- `copied/<date-time>/` holds each file copied with `copy_file` when no other folder was named.
 
 Nothing there is pruned. Ports that keep saves inside their own folder are not covered. Copies are named as Windows
 can store them, on Linux too, so the folder can be moved from one to the other.

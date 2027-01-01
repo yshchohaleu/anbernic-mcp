@@ -25,6 +25,9 @@ public sealed class BackupStore(string backupDir, TimeProvider time, Func<long?>
     /// <summary>A new folder for the files that one removal is about to take off the handheld.</summary>
     public string NewRemovedFolder() => NewFolder("removed");
 
+    /// <summary>A new folder for a file that is copied to this PC.</summary>
+    public string NewCopiedFolder() => NewFolder("copied");
+
     private string NewFolder(string kind)
     {
         var stamp = time.GetLocalNow().ToString("yyyyMMdd-HHmmss");
@@ -35,14 +38,18 @@ public sealed class BackupStore(string backupDir, TimeProvider time, Func<long?>
         return folder;
     }
 
-    /// <summary>Room for copies, or null when the PC cannot say, as for a network share.</summary>
-    public long? FreeBytes() => freeBytes is null ? DriveFreeBytes() : freeBytes();
+    /// <summary>
+    /// Room for copies in a folder on this PC, or else in the backup folder. Null when the PC cannot say, as for a
+    /// network share.
+    /// </summary>
+    public long? FreeBytes(string? folder = null) =>
+        freeBytes is null ? DriveFreeBytes(folder ?? backupDir) : freeBytes();
 
-    private long? DriveFreeBytes()
+    private static long? DriveFreeBytes(string folder)
     {
         try
         {
-            var folder = Path.GetFullPath(backupDir);
+            folder = Path.GetFullPath(folder);
             if (OperatingSystem.IsWindows()) return new DriveInfo(Path.GetPathRoot(folder)!).AvailableFreeSpace;
 
             // Elsewhere a drive can be mounted at any folder, so the folder itself is asked, or what will hold it.

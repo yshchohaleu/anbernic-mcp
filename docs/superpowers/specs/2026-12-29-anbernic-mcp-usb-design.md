@@ -22,7 +22,7 @@ over Wi-Fi are welcome, but they must not block USB when Wi-Fi is off or no code
 - Without the cable, everything works as it does today.
 - Keep today's promises: a copy that is cut off before it has all arrived leaves every file under its real name as it
   was; replaced and removed files are copied to the PC first; a removal never takes more than it showed; passwords
-  and tokens are hidden whichever way a file is read.
+  and tokens are hidden in the diff of an edit.
 - Every change says which way it went.
 
 ## Non-goals

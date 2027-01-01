@@ -3,7 +3,7 @@ using System.Text.RegularExpressions;
 
 namespace AnbernicMcp.Files;
 
-/// <summary>Keeps passwords and tokens out of what Claude is shown.</summary>
+/// <summary>Keeps passwords and tokens out of edits and the diffs that show them.</summary>
 public static partial class SecretMask
 {
     public const string Placeholder = "********";
