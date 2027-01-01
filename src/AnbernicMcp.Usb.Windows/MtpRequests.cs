@@ -1,6 +1,6 @@
 using System.Runtime.InteropServices;
 
-namespace AnbernicMcp.Usb;
+namespace AnbernicMcp.Usb.Windows;
 
 /// <summary>
 /// Requests put to the handheld itself, past what Windows remembers of it. The library does not hand over what such a

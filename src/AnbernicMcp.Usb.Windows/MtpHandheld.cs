@@ -2,7 +2,7 @@ using System.Buffers.Binary;
 using AnbernicMcp.Device;
 using MediaDevices;
 
-namespace AnbernicMcp.Usb;
+namespace AnbernicMcp.Usb.Windows;
 
 /// <summary>The handheld on a USB cable, as Windows shows it when its USB function is MTP.</summary>
 /// <remarks>

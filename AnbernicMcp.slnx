@@ -1,6 +1,6 @@
 <Solution>
   <Project Path="src/AnbernicMcp.Core/AnbernicMcp.Core.csproj" />
-  <Project Path="src/AnbernicMcp.Usb/AnbernicMcp.Usb.csproj" />
+  <Project Path="src/AnbernicMcp.Usb.Windows/AnbernicMcp.Usb.Windows.csproj" />
   <Project Path="src/AnbernicMcp/AnbernicMcp.csproj" />
   <Project Path="tests/AnbernicMcp.Tests/AnbernicMcp.Tests.csproj" />
   <Project Path="tests/AnbernicMcp.DashboardTests/AnbernicMcp.DashboardTests.csproj" />

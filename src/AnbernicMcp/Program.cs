@@ -2,6 +2,7 @@ using AnbernicMcp;
 using AnbernicMcp.Tools;
 #if WINDOWS
 using AnbernicMcp.Usb;
+using AnbernicMcp.Usb.Windows;
 #endif
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
